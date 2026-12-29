@@ -1,5 +1,17 @@
 # Object-195
 
+## [v0.1.4](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.4) · 2026-12-29
+
+- Press **F** to use the 30 mm 2A42 while the 152 mm gun is at its loading angle. The main gun finishes loading in the background. Switching weapons restores the selected gun’s depression limit.
+- Fixed cases where the commander’s sight needed a second key press after binoculars or a detached camera. Leaving the panorama restores the previous view. A damaged panoramic sight now reports its condition.
+- Fixed cumulative sight and range drift when cycling stabilization. A slope can still bring the sight to its mechanical stop. The saved point or direction returns as the hull levels out.
+
+### 简体中文
+
+- 主炮定角装填时按 **F** 可切到 30 毫米机炮，独立俯仰并开火。主炮继续装填。切换武器时按各自的俯角限制工作。
+- 修复使用望远镜或脱离镜头后，车长周视镜偶尔需要按两次才能打开的问题。退出时恢复原视角，周视镜受损时会提示。
+- 修复反复开关稳定器导致视线或距离累积偏移的问题。车体起伏使观瞄触及俯仰限位时，保留原瞄准点或方向，车体回平后恢复。
+
 ## [v0.1.3](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.3) · 2026-12-29
 
 First public release for GHPC `0.1.0-alpha+20261222` with MelonLoader `0.7.1`.

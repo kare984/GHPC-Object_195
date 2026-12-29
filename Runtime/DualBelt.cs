@@ -55,6 +55,7 @@ namespace Kare.Object195
             h.Patch(AccessTools.Method(typeof(AmmoFeed),nameof(AmmoFeed.AppendRestockClip)),
                 prefix:new HarmonyMethod(typeof(DualBelt),nameof(CanReplenish)));
         }
+        internal bool IsActiveWeapon => weapon && weapon.FCS && weapon.FCS.CurrentWeaponSystem == weapon;
         internal bool LostWeapon(WeaponSystem target) => CookedOff && target==weapon;
         static bool CanReplenish(AmmoFeed __instance)
         {

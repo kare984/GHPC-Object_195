@@ -1,6 +1,6 @@
 # 195 工程 · Object-195
 
-[English](README.md) · [下载 v0.1.3 完整包](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.3/Object-195-0.1.3-full.zip) · [完整操作说明](docs/说明.md) · [游戏装甲分区](docs/装甲分区.md) · [反馈问题](https://github.com/kare984/GHPC-Object_195/issues)
+[English](README.md) · [下载 v0.1.4 完整包](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.4/Object-195-0.1.4-full.zip) · [完整操作说明](docs/说明.md) · [游戏装甲分区](docs/装甲分区.md) · [反馈问题](https://github.com/kare984/GHPC-Object_195/issues)
 
 ![靶场中的 195 工程](docs/images/object-195.jpg)
 
@@ -9,7 +9,7 @@
 ## 安装与上车
 
 1. 已在 GHPC `0.1.0-alpha+20261222` 和 MelonLoader `0.7.1` 上验证。无需安装其他载具模组。
-2. 退出游戏，将 [`Object-195-0.1.3-full.zip`](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.3/Object-195-0.1.3-full.zip) 中的 `Mods` 合并到 `GHPC.exe` 所在的 `Bin` 目录。确认 `Mods/Object-195.dll` 和 `Mods/Object-195/mesh_manifest.json` 同时存在。
+2. 退出游戏，将 [`Object-195-0.1.4-full.zip`](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.4/Object-195-0.1.4-full.zip) 中的 `Mods` 合并到 `GHPC.exe` 所在的 `Bin` 目录。确认 `Mods/Object-195.dll` 和 `Mods/Object-195/mesh_manifest.json` 同时存在。
 3. 进入靶场载具展示区，在车列旁找到 **Object-195**，用游戏原有的换车操作上车。任务原车保留。
 
 如需停用，退出游戏后把 `Object-195.dll` 和 `Object-195` 文件夹一起移出 `Mods`。个人设置会保留在 `UserData`。
@@ -24,6 +24,8 @@
 | C | 从炮手观瞄切到车体前部中央潜望镜 |
 | 主键盘逗号 / 句号 | 进出车长周视镜 / 在镜内接管或交还主炮 |
 | T | 车长、炮手观瞄切换日光与热成像 |
+
+主炮装填时可以按 **F** 切到机炮，独立俯仰和开火。一直使用机炮也不会中断主炮装填。用望远镜时可直接按逗号进入车长周视镜。周视镜受损时，屏幕会显示提示。
 
 | 车体潜望镜 | 车顶编号灯 |
 | :---: | :---: |
@@ -76,6 +78,6 @@
 .\build.ps1 -Bin "D:\Games\Gunner HEAT PC\Bin"
 ```
 
-脚本从本机读取游戏与 MelonLoader 依赖，生成 `Staging/Mods/Object-195.dll`。外置模型、瞄具与材质随[对应版本的完整包](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.3)提供。自行编译时，先安装同版完整包，再替换 DLL。
+脚本从本机读取游戏与 MelonLoader 依赖，生成 `Staging/Mods/Object-195.dll`。外置模型、瞄具与材质随[对应版本的完整包](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.4)提供。自行编译时，先安装同版完整包，再替换 DLL。
 
 本模组由 KARE 制作，所有数值仅供游戏使用。游戏和第三方素材的权利归各自权利人所有。

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using GHPC;
 using GHPC.Camera;
+using GHPC.Equipment.AzimuthLocking;
 using GHPC.Equipment.Optics;
 using GHPC.Player;
 using GHPC.Vehicle;
@@ -61,23 +62,35 @@ namespace Kare.Object195
         {
             readonly Transform source, parent, target;
             readonly Vector3 offset, saved;
-            internal Anchor(Transform source, Transform target, Vector3 offset)
+            readonly Transform direction;
+            readonly Quaternion localRotation;
+            internal Anchor(Transform source, Transform target, Vector3 offset, Transform direction = null)
             {
                 this.source = source;
                 this.target = target;
                 this.offset = offset;
                 parent = source.parent;
                 saved = source.localPosition;
+                this.direction = direction;
+                localRotation = source.localRotation;
             }
             internal void Align()
             {
-                if (source && target && source.parent == parent)
-                    source.position = target.TransformPoint(offset);
+                if (!source || !target || source.parent != parent)
+                    return;
+                var position = target.TransformPoint(offset);
+                if (direction)
+                    source.SetPositionAndRotation(position, direction.rotation);
+                else
+                    source.position = position;
             }
             internal void Restore()
             {
                 if (source && source.parent == parent)
+                {
                     source.localPosition = saved;
+                    if (direction) source.localRotation = localRotation;
+                }
             }
         }
         readonly List<Anchor> anchors = new List<Anchor>();
@@ -140,6 +153,26 @@ namespace Kare.Object195
             }
         }
         WeaponSystem gun, secondary;
+        ReloadAzimuthLock reload;
+        AzimuthLock originalLock, sharedLock;
+
+        // The donor locks the entire elevation drive for its coaxial MG. The
+        // separate 2A83 cradle already follows the feed in LoadingPitch. Keep
+        // the original feed stages, pause, delay and all native fire gates.
+        void SeparateCradles()
+        {
+            if (sharedLock != null || !gun || !secondary || !gun.FCS || gun.FCS != secondary.FCS)
+                return;
+            reload = gun.GetComponent<ReloadAzimuthLock>();
+            if (!reload || reload.Lock == null || reload.Lock.PitchLockType != AzimuthLock.LockType.MoveToValue ||
+                reload.Lock.YawLockType != AzimuthLock.LockType.None || reload.Lock.RollLockType != AzimuthLock.LockType.None)
+                return;
+            originalLock = reload.Lock;
+            sharedLock = new AzimuthLock();
+            reload.Lock = sharedLock;
+            if (ReferenceEquals(gun.FCS.CurrentLock, originalLock))
+                gun.FCS.SetLock(sharedLock);
+        }
         internal bool Uses(CameraSlot slot) => slot && (slot == periscope || slot == day || slot == night || (sosna && sosna.IsScopeRendering));
         internal StationBinding(Vehicle v, ExteriorRig model, VisualBinding link)
         {
@@ -204,7 +237,9 @@ namespace Kare.Object195
                 if (!main && info.Role != WeaponSystemRole.Coaxial)
                     continue;
                 var target = rig[main ? "emtr_gun_flame" : "emtr_mg_aa_flame_01"].joint;
-                anchors.Add(new Anchor(weapon.MuzzleIdentity, target, Vector3.zero));
+                // The barrel and the 30 mm tube may now be at different elevations.
+                var direction = rig[main ? "bone_gun" : "bone_mg_aa_v_01"].joint;
+                anchors.Add(new Anchor(weapon.MuzzleIdentity, target, Vector3.zero, direction));
                 owners.Add(weapon, binding);
                 guns.Add(weapon);
                 if (main)
@@ -219,6 +254,7 @@ namespace Kare.Object195
                     secondary.Fired += Pulse;
                 }
             }
+            SeparateCradles();
         }
         // Driven by the actual shot, including AI and the last round on a belt.
         // The bore, X-ray tube and muzzle socket share this slide. The receiver
@@ -305,6 +341,12 @@ namespace Kare.Object195
         }
         internal void Release()
         {
+            if (reload && sharedLock != null && ReferenceEquals(reload.Lock, sharedLock))
+            {
+                reload.Lock = originalLock;
+                if (gun && gun.FCS && ReferenceEquals(gun.FCS.CurrentLock, sharedLock))
+                    gun.FCS.SetLock(originalLock);
+            }
             if(gun && gun.WeaponSound)mainAudio.Remove(gun.WeaponSound);
             if(secondary)secondary.Fired-=Pulse;
             MissileFlight.Leave(owner);

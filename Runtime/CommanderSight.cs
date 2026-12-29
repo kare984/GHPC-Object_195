@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 using GHPC;
 using GHPC.Camera;
+using GHPC.Vehicle;
 using GHPC.Player;
 using GHPC.Equipment.Optics;
 using UnityEngine;
@@ -16,6 +18,8 @@ namespace Kare.Object195
         static readonly MethodInfo RestoreOrbit = typeof(CameraManager).GetMethod("AttachCamToSlot", Private);
         static readonly FieldInfo ExteriorIndex = typeof(CameraManager).GetField("_exteriorSlotIndex", Private);
         static readonly FieldInfo ValidSlots = typeof(CameraManager).GetField("_validCamSlots", Private);
+        static readonly MethodInfo RebuildSlots = typeof(CameraManager).GetMethod("RepopulateValidSlots", Private);
+        static readonly FieldInfo InteriorIndex = typeof(CameraManager).GetField("_interiorSlotIndex", Private);
         static readonly PropertyInfo WasOrbit = typeof(CameraManager).GetProperty(nameof(CameraManager.ExteriorSlotWasNull));
 
         // Keep the two equipment-linked apertures, including their damage state.
@@ -222,6 +226,21 @@ namespace Kare.Object195
             }
         }
 
+        float nextWindowNotice;
+        void WindowNotice(string reason)
+        {
+            if (Time.unscaledTime < nextWindowNotice)
+                return;
+            nextWindowNotice = Time.unscaledTime + 1.5f;
+            bool damaged = HeadDamaged || (head && head.Damaged);
+            var lang = Settings.CommanderLanguage;
+            string message = lang == "ZH" ? (damaged ? "车长周视镜受损" : "车长周视镜暂不可用") :
+                lang == "RU" ? (damaged ? "Прицел командира повреждён" : "Прицел командира недоступен") :
+                (damaged ? "Commander sight damaged" : "Commander sight unavailable");
+            PlayerInput.Instance?.Alert?.AddAlertMessage(message, 1.6f);
+            MelonLoader.MelonLogger.Msg($"[Object-195] Commander sight {reason} vehicle={vehicle.GetInstanceID()} damaged={damaged} slot={CameraSlot.ActiveInstance?.name ?? "orbit"}");
+        }
+
         internal void ReadCommanderKey()
         {
             if (!installed || !isActiveAndEnabled || failed || !IsPlayerVehicle())
@@ -230,18 +249,67 @@ namespace Kare.Object195
             var cm = CameraManager.Instance;
             if (waitForRelease && !GHPC.Utility.InputUtil.MainPlayer.GetButton("Fire"))
                 waitForRelease = false;
-            if (commanderEnabled && (!WindowReady || !commanders.Contains(CameraSlot.ActiveInstance) ||
-                AarController.InAar || (cm && cm.CameraFollow && cm.CameraFollow.IsInFreeFlyMode)))
-                StopCommanderSight();
+            if (commanderEnabled)
+            {
+                if (!commanders.Contains(CameraSlot.ActiveInstance) || AarController.InAar || !cm || !cm.CameraFollow ||
+                    cm.CameraFollow.IsInFreeFlyMode || !vehicle || vehicle.Neutralized)
+                    StopCommanderSight();
+                else if (!WindowReady || !CameraSlot.ActiveInstance.IsAvailable)
+                {
+                    CommanderCommand(true);
+                    WindowNotice("interrupted");
+                    return;
+                }
+            }
             if (!input || !cm || !cm.CameraFollow || !Application.isFocused || !input.AllowPlayerStrictLiveInput ||
                 input.BlockKeyboardInput || input.SuspendCameraInputs || input.IsMapActive || Time.timeScale <= 0 ||
                 AarController.InAar || AarController.ShowXray || cm.CameraFollow.IsInFreeFlyMode ||
-                cm.CameraFollow.UsingBinoculars || (input.MenuController && input.MenuController.HasActiveMenu))
+                (input.MenuController && input.MenuController.HasActiveMenu))
                 return;
             var keys = Settings.CommanderBinding;
             bool toggle = Input.GetKeyDown(keys.View);
-            if(toggle || (commanderEnabled && Input.GetKeyDown(keys.Control)))CommanderCommand(toggle);
+            if (toggle || (commanderEnabled && Input.GetKeyDown(keys.Control)))
+                CommanderCommand(toggle);
         }
+
+        // ForceDetachCamera switches to the outside view without rebuilding the
+        // slot list. Keep the game's filtering, including damaged and exclusive
+        // sights. T and C must see the same list and index as the active camera.
+        static int SlotIndex(CameraManager cm, CameraSlot slot)
+        {
+            var valid = (List<CameraSlot>)ValidSlots.GetValue(cm);
+            int index = valid.IndexOf(slot);
+            if (index < 0 && slot && slot.IsAvailable && slot.AllowFreeLook == cm.ExteriorMode)
+            {
+                RebuildSlots.Invoke(cm, null);
+                index = ((List<CameraSlot>)ValidSlots.GetValue(cm)).IndexOf(slot);
+            }
+            return index;
+        }
+
+        void RestoreView(CameraManager cm)
+        {
+            var restore = previous;
+            StopCommanderSight();
+            if (!returnExterior && cm.ExteriorMode)
+                cm.ToggleCameraSlotSet();
+            if (restore && restore.IsAvailable && restore.GetComponentInParent<Vehicle>(true) == vehicle)
+            {
+                var daySlot = restore.IsLinkedNightSight ? restore.LinkedDaySight : restore;
+                int index = SlotIndex(cm, daySlot);
+                if (index >= 0)
+                    (cm.ExteriorMode ? ExteriorIndex : InteriorIndex).SetValue(cm, index);
+                if (returnExterior || CameraSlot.ActiveInstance != restore)
+                    cm.TempAttachToSlot(restore);
+                return;
+            }
+            if (returnExterior)
+            {
+                RestoreOrbit.Invoke(cm, new object[] { null });
+                WasOrbit.SetValue(cm, true);
+            }
+        }
+
         // All view transitions share this path. No synthetic keyboard events.
         void CommanderCommand(bool toggle)
         {
@@ -273,48 +341,50 @@ namespace Kare.Object195
                 if (commanderEnabled)
                 {
                     waitForRelease = GHPC.Utility.InputUtil.MainPlayer.GetButton("Fire");
-                    var restore = previous;
-                    StopCommanderSight();
-                    if (!returnExterior)
+                    // A temporary camera override can leave the right slot
+                    // selected but the follow target detached. Reattach once.
+                    var active = CameraSlot.ActiveInstance;
+                    if (WindowReady && active && active.IsAvailable && commanders.Contains(active) &&
+                        !CommanderView(cm.CameraFollow) && !cm.CameraFollow.IsInFreeFlyMode &&
+                        !AarController.InAar && !AarController.ShowXray)
                     {
-                        if (cm.ExteriorMode)
-                            cm.ToggleCameraSlotSet();
-                        if (restore && restore.IsAvailable && CameraSlot.ActiveInstance != restore)
-                            cm.TempAttachToSlot(restore);
+                        GiveBack();
+                        cm.TempAttachToSlot(active);
+                        if (CommanderView(cm.CameraFollow))
+                        {
+                            AlignCommander();
+                            return;
+                        }
                     }
-                    else if (restore && restore.IsAvailable)
-                        cm.TempAttachToSlot(restore);
-                    else
-                    {
-                        RestoreOrbit.Invoke(cm, new object[] { null });
-                        WasOrbit.SetValue(cm, true);
-                    }
+                    RestoreView(cm);
                     return;
                 }
 
                 if (!WindowReady)
+                {
+                    if (vehicle && !vehicle.Neutralized) WindowNotice("unavailable");
                     return;
+                }
+
+                // The game's attach call lowers handheld binoculars and
+                // restores their animator when the original hatch is selected.
                 EnterWindow(cm, CameraSlot.ActiveInstance);
                 if (!cm.ExteriorMode)
                     cm.ToggleCameraSlotSet();
-                // T uses ResetTempAttach to get back to the indexed day slot.
-                // Selecting a new default here would also schedule automatic
-                // night activation and overwrite the player's last exterior view.
-                var slots = (System.Collections.Generic.List<CameraSlot>)ValidSlots.GetValue(cm);
-                int index = slots.IndexOf(head);
+                int index = SlotIndex(cm, head);
                 if (index < 0)
                 {
-                    StopCommanderSight();
-                    if (!returnExterior && cm.ExteriorMode)
-                        cm.ToggleCameraSlotSet();
+                    RestoreView(cm);
+                    WindowNotice("missing exterior slot");
                     return;
                 }
                 ExteriorIndex.SetValue(cm, index);
                 WasOrbit.SetValue(cm, false);
                 cm.TempAttachToSlot(head);
-                if (CameraSlot.ActiveInstance != head)
+                if (CameraSlot.ActiveInstance != head || !CommanderView(cm.CameraFollow))
                 {
-                    StopCommanderSight();
+                    RestoreView(cm);
+                    WindowNotice("camera refused");
                     return;
                 }
                 AlignCommander();
@@ -340,6 +410,9 @@ namespace Kare.Object195
             headState?.Restore();
             nightState?.Restore();
             nightState?.RestoreVolume(replacedNightVolumes);
+            if (!changingSlot && cm && cm.CameraFollow && cm.CameraFollow.IsInFreeFlyMode &&
+                IsPlayerVehicle() && commanders.Contains(CameraSlot.ActiveInstance))
+                cm.UpdateLightMode(CameraSlot.ActiveInstance.VisionType);
             headState = nightState = null;
             previous = null;
             scopeCanvas.Hide();

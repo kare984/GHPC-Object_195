@@ -99,17 +99,20 @@ namespace Kare.Object195
             var reference = fcs.ReferenceTransform;
             if (reference == null)
                 return;
-            SosnaManualRange.ActiveDeltaD.SetValue(fcs, false);
+            bool pointMode = fcs.ActiveDeltaD;
+            if (pointMode) SosnaManualRange.ActiveDeltaD.SetValue(fcs, false);
             var direction = fcs.AimWorldVector.sqrMagnitude > .5f ? fcs.AimWorldVector : reference.forward;
-            SetRange.Invoke(fcs, new object[] { fcs.TargetRange, true });
+            // Re-project at the new distance without changing the selected mode,
+            // including when the stabilizer is temporarily switched off.
+            try { SetRange.Invoke(fcs, new object[] { fcs.TargetRange, true }); }
+            finally
+            {
+                if (pointMode && fcs.UseDeltaD && !fcs.FcsFault)
+                    SosnaManualRange.ActiveDeltaD.SetValue(fcs, true);
+            }
             if (fcs.StabsActive && fcs.CurrentStabMode == StabilizationMode.WorldPoint)
             {
                 fcs.SetAimWorldPosition(reference.position + direction * fcs.CurrentRange);
-                // Keep the fixed-range aim point world-locked after manual ranging. With
-                // UseDeltaD enabled GHPC otherwise falls back to vector stabilization and
-                // the "point stabilizer" quietly stops holding during vehicle movement.
-                if (fcs.UseDeltaD)
-                    SosnaManualRange.ActiveDeltaD.SetValue(fcs, true);
                 fcs.GetComponentInParent<SosnaFireControl>(true)?.RememberCommanderPoint();
             }
         }
@@ -181,11 +184,24 @@ namespace Kare.Object195
     [HarmonyPatch(typeof(FireControlSystem), "Update")]
     internal static class SosnaClosePoint
     {
-        static void Prefix(FireControlSystem __instance)
+        static void Prefix(FireControlSystem __instance, out float __state)
         {
+            __state = 0f;
             var fcs = __instance;
-            if (!fcs.ActiveDeltaD || !fcs.StabsActive || fcs.CurrentStabMode != StabilizationMode.WorldPoint || fcs.ReferenceTransform == null)
+            if (!fcs.ActiveDeltaD || fcs.CurrentStabMode != StabilizationMode.WorldPoint ||
+                !fcs.ReferenceTransform || fcs.FcsFault)
                 return;
+            if (!fcs.StabsActive)
+            {
+                // Native Update measures from ReferenceTransform, then writes a
+                // point relative to MainOptic. They are different pupils during
+                // takeover. Don't integrate that separation into the range.
+                var unit = GHPC.Player.PlayerInput.Instance?.CurrentPlayerUnit;
+                if (unit && unit.TryGetComponent<SosnaFireControl>(out var local) && local.isActiveAndEnabled &&
+                    local.IsInstalled && local.MainFireControl == fcs)
+                    __state = fcs.TargetRange;
+                return;
+            }
             var offset = fcs.AimPoint - fcs.ReferenceTransform.position;
             float min = Mathf.Max(fcs.RegisteredRangeLimits.x, 1f);
             if (Vector3.Dot(offset, fcs.AimWorldVector) >= min)
@@ -194,6 +210,13 @@ namespace Kare.Object195
             if (control == null || !control.IsInstalled || control.MainFireControl != fcs)
                 return;
             SosnaRangefinder.ApplyManualRange(fcs);
+        }
+
+        static void Postfix(FireControlSystem __instance, float __state)
+        {
+            if (__state > 0f && !__instance.StabsActive && __instance.ActiveDeltaD &&
+                !__instance.FcsFault && __instance.TargetRange != __state)
+                __instance.TargetRange = __state;
         }
     }
 }

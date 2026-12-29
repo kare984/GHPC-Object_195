@@ -1,6 +1,6 @@
 # Object-195 · Gunner, HEAT, PC!
 
-[简体中文](README.zh-CN.md) · [Download v0.1.3](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.3/Object-195-0.1.3-full.zip) · [Release notes](CHANGELOG.md) · [Report an issue](https://github.com/kare984/GHPC-Object_195/issues)
+[简体中文](README.zh-CN.md) · [Download v0.1.4](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.4/Object-195-0.1.4-full.zip) · [Release notes](CHANGELOG.md) · [Report an issue](https://github.com/kare984/GHPC-Object_195/issues)
 
 ![Object-195 on the range in GHPC](docs/images/object-195.jpg)
 
@@ -9,7 +9,7 @@ Drive an Object-195 with a three-person hull crew, an unmanned turret and a 152 
 ## Take the driver’s seat
 
 1. This release was tested with GHPC `0.1.0-alpha+20261222` and MelonLoader `0.7.1`. No other vehicle mod is required.
-2. Close GHPC. Extract [`Object-195-0.1.3-full.zip`](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.3/Object-195-0.1.3-full.zip) into the game’s `Bin` folder, alongside `GHPC.exe`. Merge the `Mods` folders. Check for both `Mods/Object-195.dll` and `Mods/Object-195/mesh_manifest.json`.
+2. Close GHPC. Extract [`Object-195-0.1.4-full.zip`](https://github.com/kare984/GHPC-Object_195/releases/download/v0.1.4/Object-195-0.1.4-full.zip) into the game’s `Bin` folder, alongside `GHPC.exe`. Merge the `Mods` folders. Check for both `Mods/Object-195.dll` and `Mods/Object-195/mesh_manifest.json`.
 3. Enter the proving ground. Find **Object-195** beside the vehicle display line and use the game’s vehicle switch control. Mission vehicles stay as they are.
 
 To remove the mod, close the game and move both `Object-195.dll` and the `Object-195` folder out of `Mods`. The game keeps your settings under `UserData`.
@@ -24,6 +24,8 @@ To remove the mod, close the game and move both `Object-195.dll` and the `Object
 | C | From the gunner’s sight, look ahead through the hull periscope |
 | Comma / Period | Enter or leave the panoramic sight, then take or release gun control while in that sight |
 | T | Switch between daylight and thermal views in the gunner’s or commander’s sight |
+
+While the 2A83 reloads, press **F** to aim and fire the 2A42. The main gun will finish loading even if you keep the autocannon selected. You can also open the panorama from binoculars. If the panoramic sight is damaged, a message appears in the HUD.
 
 | Forward hull periscope | Illuminated vehicle number |
 | :---: | :---: |
@@ -72,6 +74,6 @@ Use the .NET 8 SDK and PowerShell in the repository root. Set `-Bin` to the fold
 .\build.ps1 -Bin "D:\Games\Gunner HEAT PC\Bin"
 ```
 
-The script reads the installed assemblies and writes `Staging/Mods/Object-195.dll`. Install the matching [full package](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.3) for the external meshes, sights and textures before replacing its DLL. The source archive contains the build inputs.
+The script reads the installed assemblies and writes `Staging/Mods/Object-195.dll`. Install the matching [full package](https://github.com/kare984/GHPC-Object_195/releases/tag/v0.1.4) for the external meshes, sights and textures before replacing its DLL. The source archive contains the build inputs.
 
 An unofficial GHPC mod by KARE. Game and third-party assets belong to their respective owners.

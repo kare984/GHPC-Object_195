@@ -273,6 +273,9 @@ namespace Kare.Object195
             var local=yaw.joint.InverseTransformDirection(nativeGun.forward);
             float pitch=Mathf.Atan2(local.y,local.z)*Mathf.Rad2Deg;
             var low=MinimumPitch(Azimuth);
+            // The shared mount must obey the 2A42 cradle stop while it is selected.
+            // Switching back restores the 2A83 arc, including the rear deck blend.
+            if (belts && belts.IsActiveWeapon) low = Mathf.Max(low, -4f);
             if(elevation)
                 elevation.LocalEulerLimits=elevation.ReverseLocalEuler ? new Vector2(low,14f) : new Vector2(-14f,-low);
             MainPitch=Mathf.Clamp(pitch,low,14f);

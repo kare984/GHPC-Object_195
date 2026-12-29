@@ -41,7 +41,7 @@ namespace Kare.Object195
         bool lockVisualValid;
         bool lockOrigPointStab, lockOrigInertiaVertical, lockOrigCounterMotion, lockOrigHorizontalOnly, leadFlagsCaptured;
         Vector3 referenceVelocity;
-        bool holdingCommanderPoint;
+        bool holdingCommanderPoint, commanderPointMode;
         Vector3 commanderPoint, commanderForward;
         CameraSlot selectedSight;
         SlewableTurret sightTurret;
@@ -190,7 +190,11 @@ namespace Kare.Object195
 
         void OnEnable()
         {
-            if(installed)SightPivot.Bind(this);
+            if (installed)
+            {
+                SightPivot.Bind(this);
+                BindStabilizer();
+            }
             Camera.onPreCull += BeforeRender;
             Camera.onPreRender += BeforeDraw;
             Camera.onPostRender += AfterRender;
@@ -199,6 +203,8 @@ namespace Kare.Object195
 
         void OnDisable()
         {
+            if (fcs) fcs.StabsActiveChanged -= OnStabilizerChanged;
+            ClearHandoff();
             SightPivot.Unbind(this);
             Camera.onPreCull -= BeforeRender;
             Camera.onPreRender -= BeforeDraw;
@@ -245,6 +251,7 @@ namespace Kare.Object195
                     Install();
                     installed = true;
                     SightPivot.Bind(this);
+                    BindStabilizer();
                     if (MelonLoader.MelonDebug.IsEnabled())
                         MelonLoader.MelonLogger.Msg("[SOSNA] installed day=day_NOFOV gunnerThermal=TV_nofov commanderDayThermalSlots=" + commanders.Count + " ownerScoped=1");
                 }
@@ -514,7 +521,7 @@ namespace Kare.Object195
         Vector3 SightDirection(Vector3 origin)
         {
             if (!fcs.StabsActive)
-                return PhysicalGunDirection();
+                return uncoupledMount ? uncoupledMount.TransformDirection(localSightAxis) : PhysicalGunDirection();
             if (fcs.CurrentStabMode == StabilizationMode.WorldPoint && fcs.ActiveDeltaD)
             {
                 var direction = fcs.AimPoint - origin;
@@ -550,6 +557,7 @@ namespace Kare.Object195
 
             if (!owned && wasPlayerOwned)
             {
+                ClearHandoff();
                 selectedSight = null;
                 waitForRelease = false;
                 SetPrivate(fcs, "_laseQueued", false);
@@ -711,9 +719,10 @@ namespace Kare.Object195
 
         internal void RememberCommanderPoint()
         {
-            if (commanderOverride != fcs || commanderOwner != this || fcs.ReferenceTransform != laser || !fcs.UseDeltaD || !IsFiringSightActive)
+            if (commanderOverride != fcs || commanderOwner != this || fcs.ReferenceTransform != laser || !fcs.StabsActive || !IsFiringSightActive)
                 return;
-            commanderPoint = fcs.AimPoint;
+            commanderPointMode = fcs.ActiveDeltaD && !fcs.IsInManualMode;
+            commanderPoint = commanderPointMode ? fcs.AimPoint : laser.forward;
             commanderForward = laser.forward;
             holdingCommanderPoint = true;
         }
@@ -730,6 +739,8 @@ namespace Kare.Object195
             var weapons = input.CurrentPlayerCrewBrain.WeaponsModule;
             commanderOverride = fcs;
             commanderOwner = this;
+            var view = CameraManager.MainCam.transform;
+            bool panned = (view.forward - commanderForward).sqrMagnitude > 1e-12f;
             RefreshLaserPose(fcs);
             var paired = CameraSlot.ActiveInstance.PairedOptic;
             if (paired != null && fcs.MainOptic != paired)
@@ -748,22 +759,27 @@ namespace Kare.Object195
             }
 
             bool pointMode = fcs.ActiveDeltaD && !fcs.IsInManualMode;
-            if (!pointMode)
-                holdingCommanderPoint = false;
-            // Translation with no change of look direction must leave the last
-            // ranged point in world space. A deliberate pan selects a new point.
-            var toPoint = commanderPoint - laser.position;
-            if (holdingCommanderPoint && (laser.forward - commanderForward).sqrMagnitude < 1e-12f && Vector3.Dot(toPoint, laser.forward) >= Mathf.Max(1f, fcs.RegisteredRangeLimits.x) && !LimitDirection(toPoint, out _))
+            // Keep a world position in point mode and a unit direction in
+            // fixed-range mode. Compare input BEFORE applying the current
+            // deck limit so a bump isn't mistaken for a deliberate pan.
+            var direction = pointMode ? commanderPoint - laser.position : commanderPoint;
+            if (!holdingCommanderPoint || pointMode != commanderPointMode || panned ||
+                (pointMode && Vector3.Dot(direction, laser.forward) < Mathf.Max(1f, fcs.RegisteredRangeLimits.x)))
             {
-                var view = CameraManager.MainCam.transform;
-                view.rotation = Quaternion.LookRotation(toPoint, Vector3.up);
-                laser.rotation = view.rotation;
+                direction = laser.forward;
+                commanderPoint = pointMode ? laser.position + direction * fcs.CurrentRange : direction;
             }
             else
-                commanderPoint = laser.position + laser.forward * fcs.CurrentRange;
+            {
+                LimitDirection(direction, out var visible);
+                view.rotation = Quaternion.LookRotation(visible, Vector3.up);
+                laser.rotation = view.rotation;
+            }
             commanderForward = laser.forward;
-            holdingCommanderPoint = pointMode;
-            weapons.SetAimPosition(weapons.ActiveWeapon.Role, commanderPoint);
+            commanderPointMode = pointMode;
+            holdingCommanderPoint = true;
+            weapons.SetAimPosition(weapons.ActiveWeapon.Role,
+                pointMode ? commanderPoint : laser.position + commanderPoint * fcs.CurrentRange);
         }
 
         static void SetPrivate(object obj, string name, object value)
@@ -1273,7 +1289,8 @@ namespace Kare.Object195
 
         void ClampAimLimits()
         {
-            if (!installed || fcs == null || fcs.ReferenceTransform == null || !IsFiringSightActive)
+            if (pitchInputFrame != Time.frameCount || !installed || !fcs || !fcs.StabsActive ||
+                !fcs.ReferenceTransform || !IsFiringSightActive || lockedTarget != null || commanderOverride == fcs)
                 return;
             if (LimitDirection(fcs.AimWorldVector, out var clamped))
                 fcs.SetAimWorldPosition(fcs.ReferenceTransform.position + clamped * Mathf.Max(fcs.CurrentRange, 25f));

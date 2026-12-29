@@ -19,14 +19,21 @@ namespace Kare.Object195
             yield return AccessTools.Method(typeof(FireControlSystem), nameof(FireControlSystem.AdjustAimByDegrees));
         }
 
-        static void Prefix(FireControlSystem __instance)
+        static void Prefix(FireControlSystem __instance, float __1)
         {
             var system = __instance;
-            if (!system.StabsActive || system.ActiveDeltaD || system.IsOverridingNow || system.CurrentStabMode != StabilizationMode.WorldPoint || system.ReferenceTransform == null || !(system.CurrentRange > 0f) || system.AimWorldVector.sqrMagnitude < .5f)
+            bool pitching = Mathf.Abs(__1) > .000001f;
+            if (!system.StabsActive || (system.ActiveDeltaD && !pitching) || system.IsOverridingNow ||
+                system.CurrentStabMode != StabilizationMode.WorldPoint || system.ReferenceTransform == null ||
+                !(system.CurrentRange > 0f) || system.AimWorldVector.sqrMagnitude < .5f)
                 return;
             var player = PlayerInput.Instance?.CurrentPlayerUnit;
             var control = player != null ? player.GetComponent<SosnaFireControl>() : null;
             if (control == null || !control.IsInstalled || control.MainFireControl != system)
+                return;
+            if (pitching)
+                control.BeginPitchInput();
+            if (system.ActiveDeltaD)
                 return;
             // Match the game's fixed-range Update before it processes the
             // input. Leave the original deltas and the active Delta-D mode alone.
