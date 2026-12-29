@@ -1,0 +1,15 @@
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/README.zh-CN.md
+!/CHANGELOG.md
+!/build.ps1
+!/Runtime/
+!/Runtime/*.cs
+!/Resources/
+!/Resources/*.bin
+!/docs/
+!/docs/images/
+!/docs/images/*.jpg
+!/docs/*.md
