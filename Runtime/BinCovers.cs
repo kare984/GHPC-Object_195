@@ -12,6 +12,8 @@ namespace Kare.Object195
         readonly MainMagazine magazine;
         readonly DualBelt belts;
         float rearTime=-1, feedTime=-1;
+        internal bool RearLost => rearTime>=0;
+        internal bool FeedLost => feedTime>=0;
         const float Duration=.54f;
         static readonly string[] rear={"spent_bustle","spent_rear_l","spent_rear_r"};
         static readonly string[] feed={"spent_feed","spent_hatch"};

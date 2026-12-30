@@ -2,10 +2,23 @@ using UnityEngine;
 
 namespace Kare.Object195
 {
-    internal static class DrozdEffects
+    internal sealed class DrozdEffects
     {
         static Material smoke, flash, ember, line;
-        internal static Transform EffectRoot;
+        static readonly DrozdEffects vents = new DrozdEffects(null);
+        readonly Transform root;
+        internal DrozdEffects(Transform parent) { root=parent; }
+
+        GameObject Visual(string name)
+        {
+            var go=new GameObject(name);
+            if(root)
+            {
+                go.transform.SetParent(root,false);
+                go.layer=root.gameObject.layer;
+            }
+            return go;
+        }
         internal static float WarheadScale(AmmoType ammo)
         {
             return ammo == null ? 1 : Mathf.Clamp(Mathf.Pow(Mathf.Max(.15f, ammo.TntEquivalentKg), 1f / 3f), .85f, 2.4f);
@@ -83,12 +96,11 @@ namespace Kare.Object195
             return material;
         }
 
-        static void Puff(string name, Vector3 point, Vector3 direction, Material material, int count, float size, float speed, float life, bool radial = false, bool sparks = false)
+        void Puff(string name, Vector3 point, Vector3 direction, Material material, int count, float size, float speed, float life, bool radial = false, bool sparks = false)
         {
             if (material == null)
                 return;
-            var go = new GameObject(name);
-            go.transform.SetParent(EffectRoot, true);
+            var go = Visual(name);
             go.transform.SetPositionAndRotation(point, Quaternion.LookRotation(direction));
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -145,34 +157,36 @@ namespace Kare.Object195
             r.sortingOrder = sparks ? 3 : material == flash ? 2 : 1;
             ps.Play();
             ps.Emit(count);
-            go.AddComponent<DrozdFxLifetime>().Seconds = life + .5f;
+            main.stopAction = ParticleSystemStopAction.Destroy;
         }
 
         internal static void Vent(Vector3 location,Vector3 up,float scale,bool fallbackFlame,bool fallbackSmoke)
         {
             Resolve();
             var p=location+up*.16f;
-            if(fallbackFlame)Puff("Object-195 vent flare",p,up,flash,5,.8f*scale,5f,.42f);
-            if(fallbackSmoke)Puff("Object-195 vent plume",p,up,smoke,6,.82f*scale,3f,2.5f);
+            if(fallbackFlame)vents.Puff("Object-195 vent flare",p,up,flash,5,.8f*scale,5f,.42f);
+            if(fallbackSmoke)vents.Puff("Object-195 vent plume",p,up,smoke,6,.82f*scale,3f,2.5f);
         }
 
-        internal static void Launch(MeshFilter model, Vector3 origin, Vector3 fixedAxis, AmmoType ammo)
+        internal Transform Launch(DrozdTrace trace)
         {
             Resolve();
+            var origin=trace.Origin;
+            var fixedAxis=trace.Axis;
             Puff("Drozd-2 launch smoke", origin, fixedAxis, smoke, 20, .35f, 4, .9f);
             Puff("Drozd-2 launch flash", origin, fixedAxis, flash, 8, .20f, 4, .09f);
-            var go = new GameObject("Drozd-2 launched " + model.name);
-            go.transform.SetPositionAndRotation(model.transform.position, model.transform.rotation);
-            go.transform.localScale = model.transform.lossyScale;
-            go.transform.SetParent(EffectRoot, true);
+            var model=trace.Payload;
+            if(!model || !model.sharedMesh || !model.TryGetComponent<Renderer>(out var source))return null;
+            var go = Visual("Drozd-2 launched " + model.name);
+            go.transform.rotation=trace.PayloadRotation;
+            go.transform.localScale=model.transform.lossyScale;
+            go.transform.position=origin-go.transform.TransformVector(model.sharedMesh.bounds.center);
             go.AddComponent<MeshFilter>().sharedMesh = model.sharedMesh;
-            go.AddComponent<MeshRenderer>().sharedMaterials = model.GetComponent<Renderer>().sharedMaterials;
-            var flight = go.AddComponent<DrozdFlight>();
-            flight.Direction = fixedAxis.normalized;
-            flight.InitialPosition = go.transform.position;
+            go.AddComponent<MeshRenderer>().sharedMaterials = source.sharedMaterials;
+            return go.transform;
         }
 
-        internal static void Burst(AmmoType ammo, Vector3 point, Vector3 incoming)
+        internal void Burst(AmmoType ammo, Vector3 point, Vector3 incoming)
         {
             if (ammo != null && ammo.Category == AmmoType.AmmoCategory.Penetrator)
             {
@@ -195,32 +209,21 @@ namespace Kare.Object195
                 float a = i * 2.39996f;
                 var d = (incoming * .35f + side * Mathf.Cos(a) + Vector3.up * Mathf.Sin(a)).normalized;
                 float travel = (1.2f + (i % 7) * .48f) * strength;
-                Streak("Drozd-2 casing fragment", point + d * (travel - .35f), point + d * travel, .023f, new Color(1, .7f, .25f), .55f);
+                Eject("Drozd-2 casing fragment", point, d * travel, .023f);
             }
         }
 
-        internal static void Countermeasure(AmmoType ammo, Vector3 origin, Vector3 axis, Vector3 contact)
+        internal void Countermeasure(Vector3 burst, Vector3 axis, Vector3 contact)
         {
             Resolve();
-            var burst = origin + axis.normalized * 1.8f;
             var direction = (contact - burst).normalized;
+            if(direction.sqrMagnitude<.01f)direction=axis;
             Puff("Drozd-2 countermeasure airburst", burst, direction, flash, 13, .97f, 10, .21f);
             Puff("Drozd-2 countermeasure sparks", burst, direction, flash, 21, .052f, 16, .22f, false, true);
             Puff("Drozd-2 countermeasure cloud", burst, axis, smoke, 60, .7f, 5, 1.5f);
-            var right = Vector3.Cross(direction, Vector3.up).normalized;
-            if (right.sqrMagnitude < .1f)
-                right = Vector3.right;
-            var up = Vector3.Cross(right, direction).normalized;
-            for (int i = 0; i < 12; i++)
-            {
-                float a = i * 2.39996f;
-                var end = contact + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * (.3f + (i % 7) * .24f);
-                var position = Vector3.Lerp(burst, end, .15f + (i % 9) * .095f);
-                Streak("Drozd-2 directed fragments", position, position + direction * (.25f + (i % 4) * .1f), .024f, new Color(1, .8f, .4f), .24f);
-            }
         }
 
-        static void Kinetic(Vector3 point, Vector3 direction)
+        void Kinetic(Vector3 point, Vector3 direction)
         {
             Resolve();
             Puff("Drozd-2 penetrator impact sparks", point, -direction, flash, 58, .076f, 22, .45f, false, true);
@@ -233,14 +236,18 @@ namespace Kare.Object195
                 float a = i * 2.39996f;
                 var d = (direction + side * Mathf.Cos(a) * .45f + Vector3.up * Mathf.Sin(a) * .35f).normalized;
                 float travel = 2 + (i % 5) * .8f;
-                Streak("Drozd-2 hot tungsten sparks", point + d * (travel - .16f), point + d * travel, .008f, new Color(1, .65f, .28f), .55f);
+                Eject("Drozd-2 hot tungsten sparks",point,d * travel,.012f);
             }
         }
 
-        internal static GameObject Streak(string name, Vector3 start, Vector3 end, float width, Color color, float life)
+        void Eject(string name, Vector3 origin, Vector3 delta, float width)
         {
-            if (EffectRoot == null)
-                return null; // Explanatory trajectories exist only under the AAR owner.
+            var r=Streak(name,origin,origin+delta*.05f,width,new Color(1,.7f,.25f));
+            if(r)r.gameObject.AddComponent<DrozdSpark>().Init(r,origin,delta);
+        }
+
+        internal LineRenderer Streak(string name, Vector3 start, Vector3 end, float width, Color color)
+        {
             if (line == null)
             {
                 var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
@@ -252,10 +259,11 @@ namespace Kare.Object195
                 };
             }
 
-            var go = new GameObject(name);
-            go.transform.SetParent(EffectRoot, true);
+            var go = Visual(name);
             var r = go.AddComponent<LineRenderer>();
             r.sharedMaterial = line;
+            r.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows=false;
             r.useWorldSpace = true;
             r.positionCount = 2;
             r.SetPosition(0, start);
@@ -264,42 +272,31 @@ namespace Kare.Object195
             r.endWidth = width * .25f;
             r.startColor = r.endColor = color;
             r.numCapVertices = 2;
-            if (life > 0)
-                go.AddComponent<DrozdFxLifetime>().Seconds = life;
-            return go;
+            return r;
         }
     }
 
-    internal sealed class DrozdFlight : MonoBehaviour
+    internal sealed class DrozdSpark : MonoBehaviour
     {
-        internal Vector3 Direction, InitialPosition;
-        float age;
-        void Update()
-        {
-            age += GHPC.AarController.InAar ? Time.unscaledDeltaTime : Time.deltaTime;
-            gameObject.layer = GHPC.AarController.ShowXray ? 15 : 0;
-            transform.position = InitialPosition + Direction * (30 * age);
-            if (age >= .09f)
-                Destroy(gameObject);
-        }
-    }
-
-    internal sealed class DrozdFxLifetime : MonoBehaviour
-    {
-        internal float Seconds = 1;
-        float age;
+        LineRenderer streak;
+        Vector3 origin,delta;
         bool replay;
-        void Awake()
+        float age;
+        internal void Init(LineRenderer line,Vector3 point,Vector3 path)
         {
-            replay = GHPC.AarController.InAar;
+            streak=line;
+            origin=point;
+            delta=path;
+            replay=GHPC.AarController.InAar;
         }
-
+        Vector3 Point(float t)=>origin+delta*(t*(2-t))+Vector3.down*(.45f*t*t);
         void Update()
         {
             age += replay ? Time.unscaledDeltaTime : Time.deltaTime;
-            gameObject.layer = GHPC.AarController.ShowXray ? 15 : 0;
-            if (age >= Seconds || (replay && !GHPC.AarController.InAar))
-                Destroy(gameObject);
+            var t=age/(replay?.68f:.36f);
+            if(t>=1f){Destroy(gameObject);return;}
+            streak.SetPosition(0,Point(Mathf.Max(0f,t-.10f)));
+            streak.SetPosition(1,Point(t));
         }
     }
 }

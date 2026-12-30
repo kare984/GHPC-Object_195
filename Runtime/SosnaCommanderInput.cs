@@ -30,9 +30,16 @@ namespace Kare.Object195
             var filter = AccessTools.Method(typeof(SosnaCommanderInput), nameof(AllowInput));
             var gunner = AccessTools.PropertyGetter(typeof(PlayerInput),nameof(PlayerInput.PlayerCanControlGunnerNow));
             var local = AccessTools.Method(typeof(SosnaCommanderInput),nameof(GunnerInput));
+            var fire = AccessTools.Method(typeof(GHPC.Crew.CrewBrainWeaponsModule), "Fire");
+            var afterDrive = AccessTools.Method(typeof(SosnaFireControl), nameof(SosnaFireControl.FireFromInput));
             string action = null;
             foreach (var code in instructions)
             {
+                if (code.Calls(fire))
+                {
+                    code.opcode = OpCodes.Call;
+                    code.operand = afterDrive;
+                }
                 yield return code;
                 // Stop native mouse-to-turret controls, including the inverted
                 // palm option, only in the local PlayerInput gunner block.

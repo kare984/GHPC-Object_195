@@ -19,7 +19,7 @@ namespace Kare.Object195
         internal static bool CanShow(PlayerInput input) => !WorldScript.HideHud && (input == null || (!input.IsMapActive && !input.SuspendCameraInputs && (input.MenuController == null || !input.MenuController.HasActiveMenu)));
         static Font stationFont;
         static bool triedFont;
-        static Font MonitorFont(Font fallback)
+        internal static Font MonitorFont(Font fallback)
         {
             if (!triedFont)
             {

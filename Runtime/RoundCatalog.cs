@@ -135,7 +135,7 @@ namespace Kare.Object195
                 case "3UOR6":round.Name+=" HEI-T";break;
                 case "3UOF8":round.Name+=" HEI";round.TntEquivalentKg*=1.15f;break;
             }
-            if(Penetration.TryGet(id==Settings.TvRound?"9M-195":id,out float rating))round.RhaPenetration=rating;
+            if(Penetration.TryGet(id,out float rating))round.RhaPenetration=rating;
             var entry=ScriptableObject.CreateInstance<AmmoCodexScriptable>();
             entry.name="Object-195 "+signature;
             entry.AmmoType=round;

@@ -35,7 +35,7 @@ namespace Kare.Object195
             m.SetTextureOffset(slot, Vector2.zero);
         }
 
-        internal static Material TryCreate(Material template, string name, Texture2D color, Texture2D normal, Texture2D packed)
+        internal static Material TryCreate(Material template, string name, Texture2D color, Texture2D normal, Texture2D packed, Texture2D ambient)
         {
             if (!IsVehiclePaint(template) || !color || !normal || !packed)
                 return null;
@@ -48,7 +48,7 @@ namespace Kare.Object195
                 Bind(result, "_Smoothness", packed);
                 Bind(result, "_CamoLayer", color);
                 Bind(result, "_PaintMask", Texture2D.blackTexture);
-                Bind(result, "_Occlusion", Texture2D.whiteTexture);
+                Bind(result, "_Occlusion", ambient ? ambient : Texture2D.whiteTexture);
                 foreach (var slot in new[]{"_Cutoff","_CamoAmount","_hackcamoUVs","_ScorchAmount",
                     "_ScorchSmoothnessInfluence","_snow","_dirt","_FLIR_Emission"})
                     if (result.HasProperty(slot))

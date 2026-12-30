@@ -262,6 +262,10 @@ namespace Kare.Object195
         void Pulse(AmmoType round,LiveRound shot)
         {
             if(round==null || round.Caliber!=30 || !secondary || !tube.joint)return;
+            if (sosna && sosna.IsInstalled && sosna.IsFiringSightActive &&
+                sosna.MainFireControl && sosna.MainFireControl.CurrentWeaponSystem == secondary &&
+                sosna.MainFireControl.CurrentRange <= BeltFlight.Near && sosna.MainFireControl.StabsActive)
+                BeltFlight.Track(shot);
             pulseStart=Time.time;
         }
         void Slide(bool drawing)
@@ -316,6 +320,7 @@ namespace Kare.Object195
             Align(true);
             if (sosna && sosna.IsInstalled)
             {
+                if (secondary) sosna.CompleteBeltFrame(secondary);
                 sosna.AlignPupils();
                 if(sosna.IsGunnerOpticActive)HideTemplate();
             }

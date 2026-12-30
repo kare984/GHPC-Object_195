@@ -6,7 +6,7 @@ namespace Kare.Object195
 {
     internal sealed partial class AssetSet
     {
-        Texture2D LoadTexture(string key,bool linear)
+        Texture2D LoadTexture(string key,bool linear,FinishMaps layer=null)
         {
             if(string.IsNullOrEmpty(key))return null;
             if(textures.TryGetValue(key,out var found))return found;
@@ -17,9 +17,18 @@ namespace Kare.Object195
                     using(var f=new BinaryReader(File.OpenRead(path))){
                         int w=f.ReadInt32(),h=f.ReadInt32(),encoding=f.ReadInt32(),mips=f.ReadInt32();
                         if(w<1||h<1||w>4096||h>4096||mips<1||mips>13||(encoding!=1&&encoding!=5))throw new InvalidDataException(key);
+                        byte[] raw=f.ReadBytes(checked((int)f.BaseStream.Length-16));
+                        if(layer!=null && w==2048 && h==2048 && mips==12) {
+                            if(encoding==1 && raw.Length==2796216) {
+                                raw=layer.Normal(raw);
+                                encoding=5;
+                            }
+                            else if(encoding==5 && raw.Length==5592432)
+                                layer.Gloss(raw,coat);
+                        }
                         t=new Texture2D(w,h,encoding==1?TextureFormat.DXT1:TextureFormat.DXT5,mips,linear);
                         t.ignoreMipmapLimit=true;
-                        t.LoadRawTextureData(f.ReadBytes(checked((int)f.BaseStream.Length-16)));
+                        t.LoadRawTextureData(raw);
                         t.Apply(false,true);
                     }
                 }else{
@@ -67,12 +76,16 @@ namespace Kare.Object195
         }
         Material LoadMaterial(Mat m,Material native) {
             if(materials.TryGetValue(m.name,out var old))return old;
-            var paint=LoadTexture(m.albedo,false);var normal=LoadTexture(m.normal,true);var metal=LoadTexture(m.metallic,true);
+            var detail=Painted(m)?Details(m.albedo):null;
+            var paint=BodyColor(m);
+            var normal=LoadTexture(m.normal,true,detail);
+            var metal=LoadTexture(m.metallic,true,detail);
             string name="Object-195 "+m.name;
-            var mat=paint&&metal?VehicleFinish.TryCreate(native,name,paint,normal,metal):null;
+            var mat=paint&&metal?VehicleFinish.TryCreate(native,name,paint,normal,metal,detail?.ambient):null;
             if(!mat) {
                 mat=new Material(Shader.Find("Standard")){name=name,enableInstancing=true};
                 if(paint)mat.mainTexture=paint;
+                if(detail!=null)mat.SetTexture("_OcclusionMap",detail.ambient);
                 if(normal){mat.SetTexture("_BumpMap",normal);mat.EnableKeyword("_NORMALMAP");}
                 if(metal){mat.SetTexture("_MetallicGlossMap",metal);mat.EnableKeyword("_METALLICGLOSSMAP");}
                 if(m.color!=null&&m.color.Length>=5){
@@ -95,7 +108,7 @@ namespace Kare.Object195
                     mat.SetFloat("_Metallic",.45f);mat.SetFloat("_Glossiness",.31f);
                 }
             }
-            materials.Add(m.name,mat);return mat;
+            TrackCoat(m,mat);materials.Add(m.name,mat);return mat;
         }
     }
 }

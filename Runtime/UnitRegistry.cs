@@ -68,10 +68,11 @@ namespace Kare.Object195
         // Populate only the missing references on this new vehicle.
         static void PrepareWheelReferences(GHPC.Audio.VehicleAudioController __instance, WheelController[] __0)
         {
-            if (request?.model == null || SetWheelTransform == null || __0 == null)
+            bool rangeSpawn = RangeDefense.IsSpawning;
+            if ((!rangeSpawn && request?.model == null) || SetWheelTransform == null || __0 == null)
                 return;
             var unit = __instance.GetComponent<Vehicle>();
-            if (!unit || unit.UniqueName != request.model.Template && unit.UniqueName != request.model.Key)
+            if (!unit || (!rangeSpawn && unit.UniqueName != request.model.Template && unit.UniqueName != request.model.Key))
                 return;
             foreach (var wheel in __0)
             {

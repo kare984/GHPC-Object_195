@@ -12,6 +12,7 @@ namespace Kare.Object195
     [DefaultExecutionOrder(1000)]
     internal sealed partial class VisualBinding : MonoBehaviour
     {
+        Canopy net;
         struct Original
         {
             public Renderer value;
@@ -73,6 +74,7 @@ namespace Kare.Object195
         bool ready, reported;
         int inspectionRendererCount = -1;
         int detachedCount = -1;
+        TurretSeparation separation;
 
         string driver = "rig";
         public int NativeCount => hidden.Count;
@@ -119,6 +121,13 @@ namespace Kare.Object195
             gameHits.AttachBelts(left,right);
             nativeHits=new NativeHitMask(owner,root.transform,ammoMask){Fuel=fuel};
             nativeHits.Refresh();
+            foreach(var part in owner.GetComponentsInChildren<GHPC.Effects.DetachableParent>(true))
+                if(nativeTurret && part.Transform==nativeTurret)
+                {
+                    separation=new TurretSeparation(owner,part,rig,inspection);
+                    break;
+                }
+            net=new Canopy(rig);
             ready = true;
         }
 
@@ -264,7 +273,7 @@ namespace Kare.Object195
 
         void Pose(bool initial)
         {
-            if (nativeTurret == null || nativeGun == null)
+            if (separation?.InFlight == true || nativeTurret == null || nativeGun == null)
                 return;
             var yaw = art["bone_turret"];
             var direction=art.root.InverseTransformDirection(nativeGun.forward);
@@ -282,7 +291,7 @@ namespace Kare.Object195
             if(gameHits!=null)MainPitch=gameHits.LoadingPitch(MainPitch);
             SecondaryPitch=Mathf.Clamp(pitch,-4f,40f);
             art["bone_gun"].Pitch(-MainPitch);
-            art["bone_mg_aa_v_01"].Pitch(-SecondaryPitch);
+            PoseSecondary(yaw.joint);
             skirt.Step(MainPitch);
             innerSeal.Step(MainPitch);
             // Hinge clears the shield throughout the stock -5 to +14 sweep.
@@ -294,6 +303,38 @@ namespace Kare.Object195
             foreach(var feed in feeds)feed.Step(SecondaryPitch);
         }
 
+        // Both weapons share the GHPC traverse drive. Preserve its current
+        // pointing error and use only the selected range to converge the
+        // separate 2A42 cradle. Never reference the parked 2A83 or a target
+        // transform, and never accumulate corrections from a previous pose.
+        void PoseSecondary(Transform turret)
+        {
+            var traverse = art["bone_mg_aa_h_01"];
+            var cradle = art["bone_mg_aa_v_01"];
+            traverse.Pose(Quaternion.identity);
+            cradle.Pitch(-SecondaryPitch);
+            var control = belts ? belts.SelectedControl : null;
+            if (!control || !control.StabsActive || control.FcsFault || control.IsInManualMode ||
+                !control.SuperelevateWeapon || !(control.CurrentRange >= 25f) ||
+                control.CurrentStabMode != GHPC.Weapons.StabilizationMode.WorldPoint)
+                return;
+            var origin = nativeGun.position;
+            var distance = Vector3.Distance(control.AimPoint, origin);
+            if (!(distance >= 20f && distance <= 5200f)) return;
+            // The cradle rotates about its trunnions. A muzzle-tip based
+            // rotation overcorrects by the full tube length at close range.
+            var offset = art["emtr_mg_aa_flame_01"].pivot - cradle.pivot;
+            var line = turret.InverseTransformDirection(nativeGun.forward * distance + (origin - cradle.joint.position));
+            if (line.z <= 0f) return;
+            float flat = Mathf.Sqrt(line.x * line.x + line.z * line.z - offset.x * offset.x);
+            float forward = Mathf.Sqrt(flat * flat + line.y * line.y - offset.y * offset.y);
+            float yaw = (Mathf.Atan2(line.x, line.z) - Mathf.Atan2(offset.x,flat)) * Mathf.Rad2Deg;
+            float pitch = (Mathf.Atan2(line.y, flat) - Mathf.Atan2(offset.y,forward)) * Mathf.Rad2Deg;
+            traverse.Pose(Quaternion.AngleAxis(yaw, Vector3.up));
+            SecondaryPitch = Mathf.Clamp(pitch, -4f, 40f);
+            cradle.Pitch(-SecondaryPitch);
+        }
+
         // Match the Blender rear-deck clearance constraint through the 128..142 degree blend.
         internal static float MinimumPitch(float heading)
         {
@@ -303,7 +344,7 @@ namespace Kare.Object195
 
         internal void BeforeFire()
         {
-            if (!ready || !isActiveAndEnabled || !nativeTurret || !nativeGun || !model || !vehicle)
+            if (!ready || separation?.InFlight == true || !isActiveAndEnabled || !nativeTurret || !nativeGun || !model || !vehicle)
                 return;
             Pose(false);
             stations?.Align();
@@ -320,17 +361,20 @@ namespace Kare.Object195
             }
             try
             {
+                separation?.Sync();
                 if (TimeForReview())
                     Refresh();
                 HideOriginals();
                 ammoMask?.Step();
                 power?.Tick();
                 NativeInspection.Step(inspection);
+                separation?.ShowInterior(inspection.Inspecting || AarController.ShowXray);
                 surface.Step(inspection.Inspecting);
                 lights.Step(inspection.Inspecting);
                 fit.Step(left, right, Time.deltaTime);
                 Pose(false);
-                stations?.Step();
+                separation?.RecordPose();
+                if (separation?.InFlight != true) stations?.Step();
                 nativeHits?.Step();
                 fuel?.Step();
                 gameHits?.StepInterior(nativeHits);
@@ -339,6 +383,7 @@ namespace Kare.Object195
                 cases?.Step();
                 if(belts)belts.Cases?.Step(inspection.Inspecting || AarController.InAar);
                 smoke?.Step(inspection.Inspecting || AarController.InAar);
+                net?.Step(inspection.Inspecting || AarController.InAar || AarController.ShowXray,gameHits,covers,MainPitch);
                 apron?.Step(inspection.Inspecting || AarController.InAar);
                 if (!reported && Time.unscaledTime - started > 4f)
                 {
@@ -354,6 +399,7 @@ namespace Kare.Object195
         void OnDestroy()
         {
             ready = false;
+            net?.Release();
             stations?.Release();
             cases?.Release();
             apron?.Release();
@@ -373,6 +419,7 @@ namespace Kare.Object195
 
             left?.Release();
             right?.Release();
+            separation?.Dispose();
             if (model != null)
                 Destroy(model);
         }

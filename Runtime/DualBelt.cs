@@ -56,6 +56,7 @@ namespace Kare.Object195
                 prefix:new HarmonyMethod(typeof(DualBelt),nameof(CanReplenish)));
         }
         internal bool IsActiveWeapon => weapon && weapon.FCS && weapon.FCS.CurrentWeaponSystem == weapon;
+        internal FireControlSystem SelectedControl => IsActiveWeapon && !CookedOff ? weapon.FCS : null;
         internal bool LostWeapon(WeaponSystem target) => CookedOff && target==weapon;
         static bool CanReplenish(AmmoFeed __instance)
         {

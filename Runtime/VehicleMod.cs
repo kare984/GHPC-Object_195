@@ -14,7 +14,7 @@ using MelonLoader.Utils;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[assembly: MelonInfo(typeof(Kare.Object195.VehicleMod), "Object-195", "0.1.4", "kare984")]
+[assembly: MelonInfo(typeof(Kare.Object195.VehicleMod), "Object-195", "0.1.5", "kare984")]
 [assembly: MelonGame("Radian Simulations LLC", "GHPC")]
 
 namespace Kare.Object195
@@ -40,7 +40,6 @@ namespace Kare.Object195
             try
             {
                 Settings.Register();
-                Penetration.Load();
                 SevenAxles.Install(HarmonyInstance);
                 Powerpack.Install(HarmonyInstance);
                 MainMagazine.Install(HarmonyInstance);
@@ -57,6 +56,8 @@ namespace Kare.Object195
 
 
                 UnitRegistry.Install(HarmonyInstance);
+                try { TrainingRange.Install(HarmonyInstance); }
+                catch (Exception ex) { MelonLogger.Warning("[Object-195] Training range unavailable: " + ex); }
                 initialized = true;
                 MelonLogger.Msg("[Object-195] Standalone unit ready. No mission replacements.");
             }
@@ -129,6 +130,7 @@ namespace Kare.Object195
                 item.Release();
             sets.Clear();
             RoundCatalog.Release();
+            Loom.Clear();
 
 
 
@@ -144,6 +146,8 @@ namespace Kare.Object195
             if (!initialized)
                 return;
             float now = Time.realtimeSinceStartup;
+            if(sets.Count>0 && Wardrobe.Check(now))
+                foreach(var data in sets.Values)data.CheckCoat();
             if (now >= nextLookup)
             {
                 nextLookup = now + (Time.timeSinceLevelLoad < 5f ? .7f : 6f);

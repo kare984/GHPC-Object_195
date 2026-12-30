@@ -12,14 +12,6 @@ namespace Kare.Object195
     internal static class Penetration
     {
         internal const string FileName="penetration.ini";
-        const string Header=
-            "# Object-195   GHPC\n"+
-            "# 修改等号右侧的游戏穿深数值，单位 mm RHA。保存并重启游戏。\n"+
-            "# 只影响 Object-195。弹名、弹种、制导、破片和装药量不变。小数点用 .\n"+
-            "# 允许大于 0 且不超过 10000。漏写、重复或格式错误的弹种沿用默认值。\n"+
-            "# 仅下列七项可调。高爆弹及燃烧榴弹由模组固定，不接受覆盖。\n"+
-            "# 恢复全部默认值可把此文件改名，重启时会生成一份新的默认文件。\n"+
-            "# Edit only the values in mm RHA. Restart GHPC to apply. No changes to other units.\n";
         static readonly (string id,string label,float baseline)[] profiles={
             ("3BM-195","APFSDS",850f),("3BK195","HEAT",1200f),
             ("9M-195","ATGM",1400f),
@@ -30,18 +22,6 @@ namespace Kare.Object195
         static string Print(float value)=>value.ToString("0.######",CultureInfo.InvariantCulture);
         internal static bool TryGet(string id,out float value)=>values.TryGetValue(id,out value);
 
-        static string Template()
-        {
-            var text=new StringBuilder(Header);
-            for(int i=0;i<profiles.Length;i++){
-                if(i==0)text.Append("\n[2A83]\n");
-                if(i==3)text.Append("\n[2A42]\n");
-                var item=profiles[i];
-                text.Append(item.id).Append(" = ").Append(Print(item.baseline))
-                    .Append("    # ").Append(item.label).Append('\n');
-            }
-            return text.ToString();
-        }
         static void Defaults()
         {
             values.Clear();
@@ -75,23 +55,47 @@ namespace Kare.Object195
                 values[id]=v;
             }
         }
-        internal static void Load()
+        // Earlier installs wrote seven values to a separate INI. Offer them as
+        // the initial values only for missing entries. Never edit that file.
+        internal static void Register(MelonPreferences_Category group)
         {
             Defaults();
-            try {
-                string dir=Path.Combine(MelonEnvironment.UserDataDirectory,Settings.Name);
-                Directory.CreateDirectory(dir);
-                string path=Path.Combine(dir,FileName);
-                if(!File.Exists(path)){
-                    using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    using(var writer=new StreamWriter(stream,new UTF8Encoding(true)))writer.Write(Template());
-                } else Read(File.ReadLines(path,Encoding.UTF8));
-            }catch(Exception ex){
-                Defaults();
-                MelonLogger.Warning("[Object-195] penetration.ini unavailable, using defaults. "+ex.Message);
+            try
+            {
+                string path = Path.Combine(MelonEnvironment.UserDataDirectory, Settings.Name, FileName);
+                if (File.Exists(path))
+                    Read(File.ReadLines(path, Encoding.UTF8));
             }
-            var summary=new StringBuilder("[Object-195] mm RHA");
-            foreach(var item in profiles)summary.Append(" ").Append(item.id).Append("=").Append(Print(values[item.id]));
+            catch(Exception ex)
+            {
+                Defaults();
+                MelonLogger.Warning("[Object-195] Cannot import penetration.ini. " + ex.Message);
+            }
+            // The old 9M-195 entry applied to both variants. Snapshot it before
+            // reading any independent overrides from MelonPreferences.cfg.
+            var oldMissile = values["9M-195"];
+            var summary = new StringBuilder("[Object-195] mm RHA");
+            void Bind(string id, string label, float initial)
+            {
+                // Melon writes Single through a double. Preserve readable decimals in the file.
+                double initialSetting = double.Parse(initial.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                var entry = group.CreateEntry("Penetration " + id, initialSetting,
+                    description: id + " " + label + " 游戏穿深（mm RHA）。大于 0，不超过 10000，保存后重启生效。");
+                float value = (float)entry.Value;
+                if (!(value > 0f && entry.Value <= 10000.0))
+                {
+                    MelonLogger.Warning("[Object-195] Invalid Penetration " + id + ". Using " + Print(initial));
+                    value = initial;
+                }
+                values[id] = value;
+                summary.Append(" ").Append(id).Append("=").Append(Print(value));
+            }
+            foreach (var item in profiles)
+            {
+                Bind(item.id, item.label, values[item.id]);
+                if (item.id == "9M-195")
+                    Bind(Settings.TvRound, "ATGM", oldMissile);
+            }
             MelonLogger.Msg(summary.ToString());
         }
     }

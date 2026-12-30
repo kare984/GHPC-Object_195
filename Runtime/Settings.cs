@@ -19,13 +19,14 @@ namespace Kare.Object195
         internal static float MinCaliber=>Number(minSize.Value,0f,200f,30f);
         internal static float InterceptRadius=>Number(radius.Value,5f,40f,10f);
         internal static float MissRadius=>Number(miss.Value,.1f,InterceptRadius,2.6f);
-        static MelonPreferences_Entry<string> language, commanderKey, takeoverKey, belt1, belt2, rounds, rateKey, missile;
+        static MelonPreferences_Entry<string> language, rangeLanguage, commanderKey, takeoverKey, belt1, belt2, rounds, rateKey, missile;
         internal const string TvRound = "9M-195 TV";
         internal static string Missile => string.Equals(missile.Value?.Trim(),TvRound,StringComparison.OrdinalIgnoreCase) ? TvRound : "9M-195";
         internal static CommanderKeys.Pair CommanderBinding => CommanderKeys.Get(commanderKey.Value,takeoverKey.Value);
         internal static bool PanelEnabled => Panel;
         internal static bool DialEnabled => Dial;
         internal static string PanelLanguage => SosnaHud.Language(Language);
+        internal static string RangeLanguage => SosnaHud.Language(rangeLanguage?.Value);
         internal static string CommanderLanguage => PanelLanguage;
         internal static bool Showcase => showcase.Value;
         internal static bool ActiveProtection => aps.Value;
@@ -74,6 +75,8 @@ namespace Kare.Object195
         internal static void Register()
         {
             var group = MelonPreferences.CreateCategory(Name);
+            Wardrobe.Register(Name,group);
+            Penetration.Register(group);
             const string belts="3UBR11 / 3UBR10 / 3UBR8 / 3UBR6 / 3UOR6 / 3UOF8";
             belt1=group.CreateEntry("2A42 Belt 1","3UBR11",description:"F 切到机炮后按 1，第一路 250 发。可选 "+belts);
             belt2=group.CreateEntry("2A42 Belt 2","3UOR6",description:"F 切到机炮后按 2，第二路 250 发。可选 "+belts);
@@ -95,7 +98,10 @@ namespace Kare.Object195
             laser = group.CreateEntry("Laser Warning",true,description:"激光照射提示。");
             dash = group.CreateEntry("FCS Panel Enabled",true,description:"车长与炮手的观瞄仪表。");
             azimuth = group.CreateEntry("Turret Azimuth Enabled",true,description:"炮塔方向表。");
+            var layout = group.CreateEntry("Panel Layout","C",description:"镜框布局。C 窄下沿（默认），B 下沿显示炮口方位，A 下沿显示距离且镜内距离短显 3 秒。");
+            SosnaHud.Layout = SosnaHud.ParseLayout(layout.Value);
             language = group.CreateEntry("Panel Language","ZH",description:"仪表文字 ZH 中文，RU Русский，EN English。");
+            rangeLanguage = group.CreateEntry("Range Language","ZH",description:"195 自由射击靶场的名称与简报。ZH 简体中文（默认），EN English，RU Русский。");
             gunAudio = group.CreateEntry("2A83 Sound",true,description:"近距离使用本车独立的 2A83 开火声。关闭后使用原版声音。");
             volume = group.CreateEntry("2A83 Sound Level",.76f,description:"主炮声效相对音量，0 到 1。");
             try

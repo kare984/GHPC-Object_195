@@ -23,10 +23,12 @@ namespace Kare.Object195
     [DefaultExecutionOrder(5)]
     internal sealed partial class SosnaFireControl : MonoBehaviour
     {
-        // Model coordinates are relative to the rest position of the turret and cupola.
-        static readonly Vector3 DayWindow = new Vector3(-.882f, 2.601f, .227f);
-        static readonly Vector3 ThermalWindow = new Vector3(-.906f, 2.601f, .227f);
-        static readonly Vector3 WindowNormal = Vector3.forward;
+        // The exterior mesh pivot is centred in the tilted pane. Its front
+        // surface is 2.93 mm ahead on the centre line. Both channels share
+        // the same point just outside the glass, independent of gun motion.
+        static readonly Vector3 PupilOffset = new Vector3(0f, 0f, .006f);
+        static readonly Vector3 PupilRest = new Vector3(-.88406f, 2.601098f, .178073f);
+        Transform gunnerPane;
         ExteriorRig rig;
         readonly List<CameraSlot> commanders = new List<CameraSlot>();
         readonly SosnaScopeCanvas scopeCanvas = new SosnaScopeCanvas();
@@ -34,6 +36,13 @@ namespace Kare.Object195
         readonly ReticleLight dayLight = new ReticleLight();
         Vehicle lockedTarget;
         float lockLostTime;
+        bool observerLock;
+        // A thermal observation lock moves only the panoramic head. The
+        // shared drive and all gunner lead state remain with the gunner until
+        // the commander explicitly takes control.
+        bool CommanderThermal => CameraSlot.ActiveInstance == intensifier && intensifier &&
+            intensifier.VisionType == NightVisionType.Thermal && WindowReady &&
+            CommanderView(CameraManager.Instance?.CameraFollow);
         Vector3 lockLocalPoint, lockLastSetAim, lockLastCenter, lockVelocity;
         float lockLastCenterTime;
         bool lockVelValid;
@@ -58,12 +67,12 @@ namespace Kare.Object195
 
         readonly Dictionary<Renderer, RenderState> hidden = new Dictionary<Renderer, RenderState>();
         readonly HashSet<Camera> renderPasses = new HashSet<Camera>();
-        Renderer[] vehicleRenderers;
+        Renderer[] donorOptics;
         Transform frame, laser;
         UsableOptic day, night;
         FireControlSystem fcs;
         bool installed, failed;
-        float born, nextRenderScan;
+        float born;
         int hiddenFrame = -1;
         Vehicle vehicle;
         Transform guidanceAim;
@@ -105,6 +114,7 @@ namespace Kare.Object195
             if (wasPlayerOwned || IsPlayerVehicle())
             {
                 RefreshPitchLimits();
+                SampleBelt();
                 UpdateGunnerPose();
             }
             else
@@ -114,8 +124,8 @@ namespace Kare.Object195
         internal void UpdateGunnerPose()
         {
             SynchronizeOwnership();
-            Place(day, DayWindow + WindowNormal * .035f);
-            Place(night, ThermalWindow + WindowNormal * .035f);
+            Place(day);
+            Place(night);
             StabilizeView(day);
             StabilizeView(night);
             var camera = CameraManager.MainCam;
@@ -176,6 +186,7 @@ namespace Kare.Object195
             var control = vehicle.gameObject.AddComponent<SosnaFireControl>();
             control.vehicle = vehicle;
             control.rig = rig;
+            control.gunnerPane = rig.FindMesh("window_195_side_pane");
             control.born = Time.time;
             return control;
         }
@@ -188,12 +199,25 @@ namespace Kare.Object195
             return Mathf.Clamp(2 * Mathf.CeilToInt(540f * aspect), 2, 1920);
         }
 
+        void OnPanelRange()
+        {
+            if(vehicle && IsPlayerVehicle() && fcs && !fcs.RangeInvalid)
+                SosnaHud.RangeEcho(vehicle.GetInstanceID());
+        }
+
+        void BindRangeLamp()
+        {
+            fcs.LaserFired -= OnPanelRange;
+            fcs.LaserFired += OnPanelRange;
+        }
+
         void OnEnable()
         {
             if (installed)
             {
                 SightPivot.Bind(this);
                 BindStabilizer();
+                BindRangeLamp();
             }
             Camera.onPreCull += BeforeRender;
             Camera.onPreRender += BeforeDraw;
@@ -203,7 +227,7 @@ namespace Kare.Object195
 
         void OnDisable()
         {
-            if (fcs) fcs.StabsActiveChanged -= OnStabilizerChanged;
+            if (fcs) { fcs.StabsActiveChanged -= OnStabilizerChanged; fcs.LaserFired -= OnPanelRange; }
             ClearHandoff();
             SightPivot.Unbind(this);
             Camera.onPreCull -= BeforeRender;
@@ -222,7 +246,7 @@ namespace Kare.Object195
 
         void LateUpdate()
         {
-            if (hidden.Count > 0 && hiddenFrame != Time.frameCount)
+            if (renderPasses.Count > 0 && hiddenFrame != Time.frameCount)
                 RestoreRendering();
             if (failed)
                 return;
@@ -252,6 +276,7 @@ namespace Kare.Object195
                     installed = true;
                     SightPivot.Bind(this);
                     BindStabilizer();
+                    BindRangeLamp();
                     if (MelonLoader.MelonDebug.IsEnabled())
                         MelonLoader.MelonLogger.Msg("[SOSNA] installed day=day_NOFOV gunnerThermal=TV_nofov commanderDayThermalSlots=" + commanders.Count + " ownerScoped=1");
                 }
@@ -318,12 +343,6 @@ namespace Kare.Object195
                 targetBox.Scan(CameraManager.MainCam, vehicle);
             else
                 targetBox.Clear();
-            if (Time.time >= nextRenderScan)
-            {
-                nextRenderScan = Time.time + 2f;
-                vehicleRenderers = GetComponentsInChildren<Renderer>(true).Where(IsVehicleMesh).ToArray();
-            }
-
             if (isActiveAndEnabled)
                 UpdateScopeCanvas();
         }
@@ -341,14 +360,7 @@ namespace Kare.Object195
             tvDisplay = tvTree;
             ConfigureOptic(day);
             ConfigureOptic(night);
-            typeof(CameraSlot).GetProperty("FovIndex").GetSetMethod(true).Invoke(night.slot, new object[] { 0 });
-            day.slot.DefaultFov = 12;
-            day.slot.OtherFovs = new[]
-            {
-                4f
-            };
-            day.slot.fovAspect = false;
-            typeof(CameraSlot).GetProperty("FovIndex").GetSetMethod(true).Invoke(day.slot, new object[] { 0 });
+            SetOpticalStops(day.slot, 12f, 11f, 10f, 9f, 8f, 7f, 6f, 5f, 4f);
             day.slot.NightSightAtNightOnly = false;
             day.slot.LinkedNightSight = night.slot;
             night.slot.LinkedDaySight = day.slot;
@@ -424,7 +436,12 @@ namespace Kare.Object195
             ConfigureFireGate();
             IsolateGunnerSlots();
             SosnaDefaultSight.Refresh(day.slot);
-            vehicleRenderers = GetComponentsInChildren<Renderer>(true).Where(IsVehicleMesh).ToArray();
+            // The old camera slots carry donor glass and an eyepiece. Only
+            // these can obscure the sensor. Never mask the 195 exterior, its
+            // barrel, the rest of the hull or the net during a sight pass.
+            donorOptics = day.slot.GetComponentsInChildren<Renderer>(true)
+                .Concat(night.slot.GetComponentsInChildren<Renderer>(true))
+                .Where(IsDonorOptic).Distinct().ToArray();
             var active = CameraSlot.ActiveInstance;
             selectedSight = OwnSlot(active) ? active : null;
             if (OwnSlot(active) && CameraManager.Instance != null)
@@ -512,6 +529,9 @@ namespace Kare.Object195
 
         internal Vector3 PhysicalGunDirection()
         {
+            var selected = fcs.CurrentWeaponSystem;
+            if (selected && selected.MuzzleIdentity)
+                return selected.MuzzleIdentity.forward;
             if (mainWeapon == null || mainWeapon.MuzzleIdentity == null)
                 mainWeapon = fcs.LinkedWeaponSystems?.FirstOrDefault(w => w != null && w.MuzzleIdentity != null);
             return mainWeapon != null ? mainWeapon.MuzzleIdentity.forward : frame.forward;
@@ -604,10 +624,16 @@ namespace Kare.Object195
                 SetPrivate(fcs, "_laseQueued", false);
             if (commanderEnabled && !changingSlot && !commanders.Contains(slot))
                 StopCommanderSight();
-            if (commanderEnabled && !changingSlot && slot && selectedSight && slot != selectedSight &&
-                commanders.Contains(slot) && commanders.Contains(selectedSight))
+            // SetActiveSlot runs before the game reads CurrentFov. Transfer a
+            // detent only between the two channels of the SAME instrument.
+            bool windowPair = commanderEnabled && !changingSlot && slot && selectedSight &&
+                selectedSight != slot && commanders.Contains(slot) && commanders.Contains(selectedSight);
+            bool gunnerPair = installed && slot && selectedSight && day && night &&
+                ((slot == day.slot && selectedSight == night.slot) ||
+                 (slot == night.slot && selectedSight == day.slot));
+            if (windowPair || gunnerPair)
                 ZoomIndex.SetValue(slot, Mathf.Clamp(selectedSight.FovIndex, 0, slot.OtherFovs.Length));
-            else
+            if (!windowPair)
                 holdingCommanderPoint = false;
             selectedSight = OwnSlot(slot) ? slot : null;
             scopeCanvas.Bookmark.Clear();
@@ -672,7 +698,7 @@ namespace Kare.Object195
             Transform reference;
             {
                 var optic = active == night.slot ? night : day;
-                Place(optic, optic == night ? ThermalWindow + WindowNormal * .035f : DayWindow + WindowNormal * .035f);
+                Place(optic);
                 reference = optic.slot.transform;
                 var direction = SightDirection(reference.position);
                 if (direction.sqrMagnitude > .01f)
@@ -700,7 +726,7 @@ namespace Kare.Object195
             var active = CameraSlot.ActiveInstance;
             var optic = active == night.slot ? night : day;
             var reference = optic.slot.transform;
-            Place(optic, optic == night ? ThermalWindow + WindowNormal * .035f : DayWindow + WindowNormal * .035f);
+            Place(optic);
             if (HasControl && IsPlayerVehicle())
                 reference = CameraManager.MainCam.transform;
             var direction = SightDirection(reference.position);
@@ -834,18 +860,7 @@ namespace Kare.Object195
                 }
 
             slot.VisionType = NightVisionType.Thermal;
-            slot.DefaultFov = 6.75f;
-            slot.OtherFovs = new[]
-            {
-                2.25f,
-                1.125f
-            };
-            slot.fovAspect = false;
-            // A free-looking commander slot uses free zoom for the native
-            // handheld binoculars. Keep this sensor on its optical FOV stops.
-            // ViewState restores the exterior slot when observation ends.
-            slot.AllowFreeZoom = !slot.AllowFreeLook;
-            slot.WrapFovLevels = false;
+            SetOpticalStops(slot, 6.75f, 5.4f, 4.32f, 3.46f, 2.8f, 2.25f, 1.8f, 1.425f, 1.125f);
             slot.NightSightAtNightOnly = false;
             slot.OverrideFLIRResolution = true;
             slot.FLIRWidth = SensorWidth();
@@ -876,10 +891,10 @@ namespace Kare.Object195
         // unrelated mods and can carry green intensifier tint or low resolution.
         }
 
-        void Place(UsableOptic optic, Vector3 source)
+        void Place(UsableOptic optic)
         {
             // Preserve native stabilized rotation; only relocate the entrance pupil.
-            var position = Position(optic.slot, source);
+            var position = gunnerPane ? gunnerPane.TransformPoint(PupilOffset) : RestPupil();
             var camera = optic.slot.transform;
             if (optic.Transform != null && camera != optic.Transform && camera.IsChildOf(optic.Transform))
                 optic.Transform.position = position;
@@ -888,10 +903,10 @@ namespace Kare.Object195
                 optic.Transform.position = position;
         }
 
-        Vector3 Position(CameraSlot slot, Vector3 source)
+        Vector3 RestPupil()
         {
-            var node = rig[commanders.Contains(slot) ? "bone_commander_sight_h" : "bone_turret"];
-            return node.joint.TransformPoint(Quaternion.Inverse(node.basis) * (source - node.pivot));
+            var node = rig["bone_turret"];
+            return node.joint.TransformPoint(Quaternion.Inverse(node.basis) * (PupilRest - node.pivot));
         }
 
         bool OwnSlot(CameraSlot slot)
@@ -917,10 +932,9 @@ namespace Kare.Object195
             return (main.transform.position - slot.transform.position).sqrMagnitude < .64f;
         }
 
-        static bool IsVehicleMesh(Renderer r)
+        bool IsDonorOptic(Renderer r)
         {
-            // A UsableOptic may contain window/housing meshes as well as the
-            // reticle. Excluding its entire subtree leaves glass in the eye.
+            if (!r || r.transform.IsChildOf(rig.root)) return false;
             return r != null && (r is MeshRenderer || r is SkinnedMeshRenderer) && r.GetComponentInParent<ReticleMesh>() == null && r.GetComponentInParent<Canvas>() == null;
         }
 
@@ -959,23 +973,21 @@ namespace Kare.Object195
 
         void BeforeRender(Camera camera)
         {
-            // The cupola looks out over the actual roof. Hiding the whole
-            // vehicle here is only appropriate for the gunner's enclosed optics.
-            if (commanderEnabled || !ScopeView())
+            if (!IsGunnerOpticActive)
                 return;
             var flir = GHPC.Thermals.FLIRCamera.Instance;
             if (camera != CameraManager.MainCam && (flir == null || camera != flir.GetComponent<Camera>()))
                 return;
-            if (hidden.Count > 0 && hiddenFrame != Time.frameCount)
+            if (renderPasses.Count > 0 && hiddenFrame != Time.frameCount)
                 RestoreRendering();
             hiddenFrame = Time.frameCount;
             if (!renderPasses.Add(camera))
                 return;
-            if (vehicleRenderers == null)
+            if (donorOptics == null)
                 return;
             // Keep the shadow caster present during all passes. Toggling
             // forceRenderingOff also toggled shadows and caused visible pops.
-            foreach (var renderer in vehicleRenderers)
+            foreach (var renderer in donorOptics)
                 if (renderer != null)
                 {
 
@@ -1036,6 +1048,7 @@ namespace Kare.Object195
         {
             holdingCommanderPoint = false;
             UpdateReferenceVelocity();
+            observerLock = CommanderThermal && !HasControl;
             lockedTarget = target;
             lockLostTime = 0f;
             lockLocalPoint = Vector3.zero;
@@ -1050,7 +1063,7 @@ namespace Kare.Object195
             if (targetBox.WorldBounds(target, out var bounds))
             {
                 float depth = Vector3.Dot(bounds.center - cam.position, cam.forward);
-                if (fcs != null && fcs.StabsActive && bounds.Contains(fcs.AimPoint))
+                if (!observerLock && fcs != null && fcs.StabsActive && bounds.Contains(fcs.AimPoint))
                     depth = Vector3.Dot(fcs.AimPoint - cam.position, cam.forward);
                 var projected = cam.position + cam.forward * depth;
                 if (depth > 0f && bounds.Contains(projected))
@@ -1060,7 +1073,7 @@ namespace Kare.Object195
             lockLastCenter = chosen;
             lockLastCenterTime = Time.time;
 
-            if (fcs != null)
+            if (!observerLock && fcs != null)
             {
                 lockLastSetAim = fcs.AimPoint;
                 fcs.ZeroOutLead();
@@ -1072,13 +1085,13 @@ namespace Kare.Object195
 
         void ReleaseLock(string reason)
         {
-            if (fcs != null && lockedTarget != null)
+            if (!observerLock && fcs != null && lockedTarget != null)
                 RestoreNativeLeadExtras();
             if (lockedTarget != null)
             {
                 if (MelonLoader.MelonDebug.IsEnabled())
                     MelonLoader.MelonLogger.Msg("[SOSNA_LOCK] " + reason + " " + lockedTarget.name);
-                if (fcs != null && IsPlayerVehicle())
+                if (!observerLock && fcs != null && IsPlayerVehicle())
                 {
                     fcs.ZeroOutLead();
                     if (reason == "unlock")
@@ -1087,6 +1100,7 @@ namespace Kare.Object195
             }
 
             lockedTarget = null;
+            observerLock = false;
             lockLostTime = 0f;
             lockVelocity = Vector3.zero;
             lockVelValid = false;
@@ -1105,8 +1119,13 @@ namespace Kare.Object195
                 return;
             }
 
-            bool gunnerThermal = CameraSlot.ActiveInstance == night?.slot && ScopeView();
-            if (lockedTarget.Neutralized || !HasPlayerLock(fcs) || !gunnerThermal)
+            bool panoramic = CommanderThermal;
+            // The native FCS can acknowledge a takeover one update later.
+            // Keep the existing observer lock passive until authority arrives.
+            bool observing = panoramic && observerLock && !HasControl;
+            if (lockedTarget.Neutralized || lockedTarget.Allegiance == vehicle.Allegiance ||
+                lockedTarget.Allegiance == Faction.Neutral || MissileFlight.Watching(PlayerInput.Instance) ||
+                (!observing && !HasPlayerLock(fcs)))
             {
                 ReleaseLock("target or view unavailable");
                 return;
@@ -1118,6 +1137,29 @@ namespace Kare.Object195
                 return;
             }
             Vector3 center = lockedTarget.transform.TransformPoint(lockLocalPoint);
+            if (panoramic)
+            {
+                var view = CameraManager.MainCam.transform;
+                Vector3 dir = center - view.position;
+                if (dir.sqrMagnitude < 1f ||
+                    (HasControl && LimitDirection(dir, out _)))
+                {
+                    ReleaseLock("outside panoramic travel");
+                    return;
+                }
+                CameraManager.Instance.CameraFollow.ForceAimPoint(center);
+                AlignCommander();
+                if (observing) return;
+                if (observerLock)
+                {
+                    observerLock = false;
+                    fcs.ZeroOutLead();
+                    lockLastCenter = center;
+                    lockLastCenterTime = Time.time;
+                }
+                RefreshLaserPose(fcs);
+                commanderForward = laser.forward;
+            }
             float now = Time.time, dt = now - lockLastCenterTime;
             // The target's visible centre movement is the ground truth for the
             // point we keep on the reticle; its Chassis.Rigidbody.velocity is
@@ -1134,7 +1176,7 @@ namespace Kare.Object195
                 lockVisualVelocity = Vector3.Lerp(lockVisualVelocity, instant, 1f - Mathf.Exp(-dt / 0.12f));
                 lockVisualValid = true;
             }
-            else
+            else if (dt < 0f || dt >= 0.5f)
             {
                 lockVisualVelocity = Vector3.zero;
                 lockVisualValid = false;
@@ -1148,7 +1190,7 @@ namespace Kare.Object195
             if (reference == null)
                 return;
             var delta = fcs.AimPoint - lockLastSetAim;
-            if (delta.sqrMagnitude > 1e-10f && delta.sqrMagnitude <= 100f)
+            if (!panoramic && delta.sqrMagnitude > 1e-10f && delta.sqrMagnitude <= 100f)
                 center = MoveLock(center, Vector3.ProjectOnPlane(delta, reference.forward));
             fcs.SetAimWorldPosition(center);
             lockLastSetAim = fcs.AimPoint;
@@ -1193,7 +1235,7 @@ namespace Kare.Object195
             return true;
         }
 
-        bool HasPlayerLock(FireControlSystem system) => lockedTarget != null && !lockedTarget.Neutralized && installed && system != null && system == fcs && (CameraSlot.ActiveInstance == night?.slot || commanderOverride == fcs) && IsFiringSightActive;
+        bool HasPlayerLock(FireControlSystem system) => lockedTarget != null && !lockedTarget.Neutralized && installed && system != null && system == fcs && (CameraSlot.ActiveInstance == night?.slot || (commanderOverride == fcs && CommanderThermal)) && IsFiringSightActive;
         internal bool TryLockLeadWorldOffset(FireControlSystem system, out Vector3 lead)
         {
             lead = Vector3.zero;
@@ -1213,7 +1255,7 @@ namespace Kare.Object195
         internal bool TryLockLead(FireControlSystem system, out Vector2 adjust)
         {
             adjust = Vector2.zero;
-            if (lockedTarget == null || system != fcs || !installed)
+            if (!HasPlayerLock(system))
                 return false;
             var reference = system.ReferenceTransform;
             if (reference == null)
@@ -1327,6 +1369,7 @@ namespace Kare.Object195
                 if (commanders.Contains(slot))
                 {
                     DrawCommanderSight(slot);
+                    DrawScopeBookmark(slot, input, tint, panelEnabled, panel, thermal);
                     return;
                 }
 
@@ -1371,7 +1414,10 @@ namespace Kare.Object195
             }
 
             var viewport = SosnaHud.ThermalViewport(Screen.width, Screen.height);
-            bool canInput = Application.isFocused && !input.BlockKeyboardInput && IsFiringSightActive && Time.timeScale > 0f;
+            bool observing = commanderView && CommanderThermal && !takeoverRequested;
+            bool canInput = Application.isFocused && input && !input.BlockKeyboardInput &&
+                input.AllowPlayerStrictLiveInput && Time.timeScale > 0f &&
+                !MissileFlight.Watching(input) && (observing || IsFiringSightActive);
             if (canInput && fcs.StabsActive && Input.GetKeyDown(KeyCode.X))
             {
                 if (lockedTarget != null)
@@ -1414,7 +1460,7 @@ namespace Kare.Object195
                 }
             }
 
-            if (!commanderView && targetBox.ScreenBounds(camera, out var detected) && SosnaScopeBookmark.TryClip(detected, viewport, out var candidate))
+            if (targetBox.ScreenBounds(camera, out var detected) && SosnaScopeBookmark.TryClip(detected, viewport, out var candidate))
                 SosnaHud.DrawCandidate(candidate, tint);
         }
     }

@@ -42,6 +42,7 @@ namespace Kare.Object195
             {
                 case KeyCode.None:
                 case KeyCode.T:
+                case KeyCode.X:
                 case KeyCode.Escape:
                 case KeyCode.Mouse0:
                 case KeyCode.Mouse1:

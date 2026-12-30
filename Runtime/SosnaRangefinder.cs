@@ -184,6 +184,22 @@ namespace Kare.Object195
     [HarmonyPatch(typeof(FireControlSystem), "Update")]
     internal static class SosnaClosePoint
     {
+        static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var field = AccessTools.Field(typeof(FireControlSystem), nameof(FireControlSystem.FireGateAngle));
+            bool done = false;
+            foreach (var code in instructions)
+            {
+                if (!done && code.LoadsField(field))
+                {
+                    code.opcode = OpCodes.Call;
+                    code.operand = AccessTools.Method(typeof(SosnaFireControl), nameof(SosnaFireControl.PreliminaryGate));
+                    done = true;
+                }
+                yield return code;
+            }
+        }
+
         static void Prefix(FireControlSystem __instance, out float __state)
         {
             __state = 0f;

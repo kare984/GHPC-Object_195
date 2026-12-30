@@ -84,8 +84,12 @@ namespace Kare.Object195
             Pulse latest=null;
             foreach(var item in pulses)if(item.Time>=last){last=item.Time;latest=item;}
             if(latest==null)return false;
-            var d=Owner.RootTransform.InverseTransformDirection(latest.Position-Owner.transform.position);
-            bearing=Mathf.Repeat(Mathf.Atan2(d.x,d.z)*Mathf.Rad2Deg,360f);
+            // Report the most recent source on the map-fixed instrument card.
+            // Keep the receiver's eight hull sectors independent of the readout.
+            var hull=Owner.RootTransform;
+            var d=latest.Position-(hull?hull.position:Owner.transform.position);
+            if(d.x*d.x+d.z*d.z<.0001f)return false;
+            bearing=SosnaHud.MapHeading(d);
             return true;
         }
         bool PlayerOwns()

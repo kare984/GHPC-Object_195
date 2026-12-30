@@ -78,10 +78,19 @@ namespace Kare.Object195
                 return native;
             var system = weapon.FCS;
             var ammo = weapon.Feed.AmmoTypeInBreech;
-            if (ammo == null || ammo.Caliber < 100 || ammo.Guidance != AmmoType.GuidanceType.Unguided || !system.StabsActive || system.CurrentStabMode != StabilizationMode.WorldPoint || !system.SuperelevateWeapon || system.IsInManualMode)
+            // The shared FCS also supplies the active 2A42 belt. Use the
+            // measured range from its actual socket only while it is selected.
+            // Retain the game's firing gate and post-solution random spread.
+            bool secondary = ammo != null && ammo.Caliber == 30 && weapon == system.CurrentWeaponSystem &&
+                             ammo == system.CurrentAmmoType;
+            if (ammo == null || (ammo.Caliber < 100 && !secondary) || ammo.Guidance != AmmoType.GuidanceType.Unguided || !system.StabsActive || system.CurrentStabMode != StabilizationMode.WorldPoint || !system.SuperelevateWeapon || system.IsInManualMode)
                 return native;
             var gun = control.MainGunPlatform;
-            if (gun == null || gun.DegreesOffset > .15f)
+            // During a hull turn the pitch drive still reports the old
+            // parent azimuth. Only the same-frame, two-axis check on the
+            // selected 2A42 may replace that stale preliminary reading.
+            bool finalBelt = secondary && control.CheckedBelt(weapon);
+            if (gun == null || (!finalBelt && gun.DegreesOffset > .15f))
                 return native;
             var muzzle = weapon.MuzzleIdentity.position;
             var solution = system.CompensatedWeaponAimPoint(system.SuperleadWeapon);
@@ -91,31 +100,42 @@ namespace Kare.Object195
             // Its remaining offset carries the native tracking correction.
             // Inertial compensation is solved directly with launch velocity.
             var target = solution - Vector3.up * system.GetFallOfShotDistance();
+            Vector3 drift = Vector3.zero;
             if (system.SuperleadWeapon && system.CurrentAmmoType != null && !system.CurrentAmmoType.NoLeadCompensation)
             {
                 // The lock hook supplies a relative offset even when GHPC's
                 // InertialCompensation flag is off. Undo just its own-motion
                 // term before Solve accounts for the game's inherited velocity.
-                if (control.TryGetLockMotion(out var motion))
+                if (finalBelt && control.BeltMotion(out drift))
+                    target = system.AimPoint;
+                else if (control.TryGetLockMotion(out var motion))
                     target += motion;
                 else if (system.InertialCompensation && system.Chassis != null)
                     target += system.Chassis.Velocity * BallisticComputerRepository.Instance.GetFlightTime(system.CurrentAmmoType, system.CurrentRange);
             }
 
-            return Solve(ammo, muzzle, target, boreVelocity, chassisVelocity);
+            return Solve(ammo, muzzle, target, boreVelocity, chassisVelocity, secondary && system.CurrentRange >= 25f ? 20f : 25f, drift);
         }
 
-        internal static Vector3 Solve(AmmoType ammo, Vector3 muzzle, Vector3 target, Vector3 boreVelocity, Vector3 chassisVelocity)
+        internal static Vector3 Solve(AmmoType ammo, Vector3 muzzle, Vector3 target, Vector3 boreVelocity, Vector3 chassisVelocity, float minimum = 25f, Vector3 drift = default)
         {
             var native = boreVelocity + chassisVelocity;
             var offset = target - muzzle;
-            if (offset.sqrMagnitude < 25f * 25f || offset.sqrMagnitude > 5100f * 5100f)
+            if (offset.sqrMagnitude < minimum * minimum || offset.sqrMagnitude > 5100f * 5100f)
                 return native;
             float speed = boreVelocity.magnitude;
             if (speed < 100f)
                 return native;
             float temperature = 1f + .0004f * (WorldEnvironmentManager.AmmoTempFahrenheit - 70f);
-            float dt = Mathf.Clamp(Time.fixedDeltaTime, .002f, .05f);
+            // GHPC advances LiveRound once per rendered frame. At very close
+            // range a 30 mm round can cross the entire interval in one frame.
+            // Predict that interval from recent render frames without using
+            // a single stalled frame as the nominal step for a whole burst.
+            float step = ammo.Caliber == 30 && Time.smoothDeltaTime > 0f
+                ? Time.smoothDeltaTime : Time.fixedDeltaTime;
+            float dt = Mathf.Clamp(step, .002f, .05f);
+            if (ammo.Caliber == 30 && offset.sqrMagnitude <= BeltFlight.Near * BeltFlight.Near)
+                dt = BeltFlight.Interval(dt);
             var axis = offset.normalized;
             var direction = boreVelocity / speed;
             for (int pass = 0; pass < 3; pass++)
@@ -126,16 +146,20 @@ namespace Kare.Object195
                     velocity = (direction * speed + chassisVelocity) * temperature
                 };
                 float remaining = offset.magnitude;
+                // The 30 mm table omits the difference between range
+                // from the sight and the moving round's simulated time.
+                // Advance the test plane by the same GHPC time steps.
                 bool reached = false;
                 for (float elapsed = 0; elapsed < 12f; elapsed += dt)
                 {
                     var next = ammo.UseErrorCorrection ? BallisticEvaluatorRK4.EvaluateTimestep(state, dt, ammo) : BallisticEvaluatorNonCorrected.EvaluateTimestep(state, dt, ammo);
-                    float advance = Vector3.Dot(next.position - state.position, axis);
+                    float advance = Vector3.Dot(next.position - state.position - drift * dt, axis);
                     if (!(advance > .001f))
                         return native;
                     if (advance >= remaining)
                     {
-                        var miss = offset - Vector3.Lerp(state.position, next.position, remaining / advance);
+                        float u = remaining / advance;
+                        var miss = offset + drift * (elapsed + dt * u) - Vector3.Lerp(state.position, next.position, u);
                         direction = (direction + miss / offset.magnitude).normalized;
                         reached = true;
                         break;

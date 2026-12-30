@@ -73,6 +73,8 @@ namespace Kare.Object195
             foreach (var tex in textures.Values)
                 if (tex != null)
                     UnityEngine.Object.Destroy(tex);
+            FreeCoat();
+            paints.Clear();
             materials.Clear();
             meshes.Clear();
             textures.Clear();

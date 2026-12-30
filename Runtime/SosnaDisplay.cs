@@ -6,7 +6,11 @@ namespace Kare.Object195
 {
     internal static class SosnaDisplay
     {
-        static readonly Dictionary<string, Texture2D> cache = new Dictionary<string, Texture2D>();
+        // The reticle is monochrome. Cache only its alpha coverage and tint
+        // it at draw time. Limit reuse by pixel count as well as number of stops.
+        static readonly List<(string name, float angle, Texture2D mask)> cache =
+            new List<(string, float, Texture2D)>(18);
+        const int MaxPixels = 96 * 1024 * 1024;
         internal static readonly string[] digits =
         {
             "11111100011000110001100011000111111",
@@ -39,9 +43,8 @@ namespace Kare.Object195
         static readonly Color32 LitInk = new Color32(255, 74, 43, 250);
         static Texture2D Raster(ReticleSO tree, bool day, float fov, int width, int height)
         {
-            var pixels = new Color32[width * height];
+            var pixels = new byte[width * height];
             float scale = Scale(day, fov, height);
-            var color = new Color32(255, 255, 255, 255);
             foreach (var plane in tree.planes)
                 foreach (var element in plane.elements)
                     foreach (var stroke in Lines(element))
@@ -65,20 +68,20 @@ namespace Kare.Object195
                                 {
                                     float coverage = Mathf.Clamp01(radius + .5f - Vector2.Distance(new Vector2(x, y), p));
                                     int index = y * width + x;
-                                    byte alpha = (byte)(coverage * color.a);
-                                    if (alpha > pixels[index].a)
-                                        pixels[index] = new Color32(color.r, color.g, color.b, alpha);
+                                    byte alpha = (byte)(coverage * 255);
+                                    if (alpha > pixels[index])
+                                        pixels[index] = alpha;
                                 }
                         }
                     }
 
-            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            var texture = new Texture2D(width, height, TextureFormat.Alpha8, false)
             {
                 name = tree.name + " screen reticle",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
-            texture.SetPixels32(pixels);
+            texture.LoadRawTextureData(pixels);
             texture.Apply(false, true);
             return texture;
         }
@@ -87,17 +90,39 @@ namespace Kare.Object195
         {
             if (tree == null)
                 return;
-            string key = tree.name + "/" + Screen.width + "/" + Screen.height + "/" + (day ? fov.ToString("F3") : "TV");
-            if (!cache.TryGetValue(key, out var texture))
+            string name = tree.name;
+            float angle = day ? fov : 0;
+            int w = Screen.width, h = Screen.height;
+            Texture2D texture = null;
+            for (int i = cache.Count - 1; i >= 0; i--)
             {
-                if (cache.Count >= 4)
+                var entry = cache[i];
+                if (!entry.mask || entry.mask.width != w || entry.mask.height != h)
                 {
-                    foreach (var image in cache.Values)
-                        Object.Destroy(image);
-                    cache.Clear();
+                    if (entry.mask)
+                        Object.Destroy(entry.mask);
+                    cache.RemoveAt(i);
+                    continue;
                 }
-
-                cache[key] = texture = Raster(tree, day, fov, Screen.width, Screen.height);
+                if (entry.angle != angle || entry.name != name)
+                    continue;
+                texture = entry.mask;
+                if (i != cache.Count - 1)
+                {
+                    cache.RemoveAt(i);
+                    cache.Add(entry);
+                }
+                break;
+            }
+            if (!texture)
+            {
+                while (cache.Count > 0 && (cache.Count >= 18 || (cache.Count + 1L) * w * h > MaxPixels))
+                {
+                    Object.Destroy(cache[0].mask);
+                    cache.RemoveAt(0);
+                }
+                texture = Raster(tree, day, fov, w, h);
+                cache.Add((name, angle, texture));
             }
 
             // Tint cached coverage only. The scope mask, panel, and thermal

@@ -22,6 +22,9 @@ namespace Kare.Object195
         SosnaScopeCanvas panel;
         Vector3 look, destination, hitOffset;
         Vehicle target;
+        // Hold the exact point in the hit part's space. RaycastHit.transform can
+        // resolve to the shared chassis Rigidbody even on a moving turret.
+        Transform surface;
         bool committed;
         float failedUntil, nextVisibility;
         const float Horizon=6000f;
@@ -128,13 +131,14 @@ namespace Kare.Object195
 
         void Direct(float dt)
         {
-            if(target)
+            if(!ReferenceEquals(target,null))
             {
-                if(!target.gameObject.activeInHierarchy || target.Destroyed || target.Neutralized ||
+                if(!target || !surface || !surface.gameObject.activeInHierarchy ||
+                    !target.gameObject.activeInHierarchy || target.Destroyed || target.Neutralized ||
                     target.Allegiance==Faction.Neutral || (owner && target.Allegiance==owner.Allegiance))Drop();
                 else
                 {
-                    var point=target.transform.TransformPoint(hitOffset);
+                    var point=surface.TransformPoint(hitOffset);
                     var delta=point-shot.transform.position;
                     // Never continue following a hidden unit through game scenery.
                     if(Time.time>=nextVisibility && delta.sqrMagnitude>4f)
@@ -182,30 +186,42 @@ namespace Kare.Object195
         void Drop()
         {
             target=null;
+            surface=null;
             failedUntil=Time.unscaledTime+1.1f;
         }
+        bool SelectSurface(Ray ray)
+        {
+            if(!Cast(ray.origin,ray.direction,Horizon,out var hit))return false;
+            var unit=SosnaTargetBox.ResolveOwner(hit.collider);
+            if(!unit || unit==owner || unit.Allegiance==Faction.Neutral ||
+                unit.Allegiance==owner.Allegiance || unit.Neutralized || unit.Destroyed)return false;
+
+            // Some chassis use a driving box outside the detailed surface.
+            // Refine on the same ray and same vehicle only. A nearer wall,
+            // another vehicle or a gap under the reticle is never skipped.
+            int detail=RaycastColliderUtils.RAYCAST_LAYER_MASK;
+            if(((1<<hit.collider.gameObject.layer)&detail)==0 &&
+                RaycastColliderUtils.Raycast(ray,out var face,Horizon,detail) &&
+                SosnaTargetBox.ResolveOwner(face.collider)==unit)
+                hit=face;
+
+            target=unit;
+            surface=hit.collider.transform;
+            hitOffset=surface.InverseTransformPoint(hit.point);
+            destination=hit.point;
+            nextVisibility=Time.time+.075f;
+            failedUntil=0f;
+            return true;
+        }
+
         void ToggleLock()
         {
-            if(target){target=null;failedUntil=0f;return;}
-            var origin=slot.transform.position;
-            // Centre first, then the eight neighbours inside the on-screen gate.
-            for(int n=0;n<9;n++)
-            {
-                int sample=n==0?4:n<=4?n-1:n;
-                float step=Mathf.Tan(slot.CurrentFov*.5f*Mathf.Deg2Rad)*.024f;
-                var ray=slot.transform.TransformDirection(new Vector3((sample%3-1)*step,(sample/3-1)*step,1)).normalized;
-                if(!Cast(origin,ray,Horizon,out var hit))continue;
-                var unit=SosnaTargetBox.ResolveOwner(hit.collider);
-                if(!unit || unit==owner || unit.Allegiance==Faction.Neutral || unit.Allegiance==owner.Allegiance ||
-                    unit.Neutralized || unit.Destroyed)continue;
-                target=unit;
-                hitOffset=unit.transform.InverseTransformPoint(hit.point);
-                destination=hit.point;
-                nextVisibility=Time.time+.075f;
-                failedUntil=0;
-                return;
-            }
-            Drop();
+            if(target){target=null;surface=null;failedUntil=0f;return;}
+            var cam=CameraManager.MainCam;
+            Ray ray=cam && cam.transform.IsChildOf(slot.transform)
+                ? cam.ViewportPointToRay(new Vector3(.5f,.5f,0f))
+                : new Ray(slot.transform.position,slot.transform.forward);
+            if(!SelectSurface(ray))Drop();
         }
 
         static bool ReadInput(PlayerInput input) => Application.isFocused && input.AllowPlayerStrictLiveInput &&
@@ -234,9 +250,11 @@ namespace Kare.Object195
             }
             if(Time.timeScale>0f && ReadInput(input))
             {
+                // Pick from the TV image which was actually displayed. Applying
+                // this frame's stick delta first can select another face.
+                if(Pressed(KeyCode.X))ToggleLock();
                 Pan(target ? Vector2.zero : Stick(),Time.deltaTime);
                 Place();
-                if(Pressed(KeyCode.X))ToggleLock();
                 if(Pressed(KeyCode.Backspace)){Return();return;}
             }
             else Place();

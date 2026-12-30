@@ -22,6 +22,18 @@ namespace Kare.Object195
         static readonly FieldInfo InteriorIndex = typeof(CameraManager).GetField("_interiorSlotIndex", Private);
         static readonly PropertyInfo WasOrbit = typeof(CameraManager).GetProperty(nameof(CameraManager.ExteriorSlotWasNull));
 
+        // Use GHPC's own wheel and controller path. On a free-looking slot
+        // AllowFreeZoom would raise the handheld binoculars instead.
+        static void SetOpticalStops(CameraSlot slot, float wide, params float[] levels)
+        {
+            ZoomIndex.SetValue(slot, 0);
+            slot.DefaultFov = wide;
+            slot.OtherFovs = levels;
+            slot.fovAspect = false;
+            slot.AllowFreeZoom = !slot.AllowFreeLook;
+            slot.WrapFovLevels = false;
+        }
+
         // Keep the two equipment-linked apertures, including their damage state.
         // Save just the parameters that differ from normal hatch observation.
         sealed class ViewState
@@ -72,12 +84,7 @@ namespace Kare.Object195
                 vibration = s.VibrationBlurScale;
                 var jiggle = s.AdditiveJiggler;
                 restoreJiggle = () => s.AdditiveJiggler = jiggle;
-                ZoomIndex.SetValue(s, 0);
-                s.OtherFovs = new[] { 18f, 8f, 4f };
-                s.DefaultFov = 55f;
-                s.fovAspect = false;
-                s.AllowFreeZoom = false;
-                s.WrapFovLevels = false;
+                SetOpticalStops(s, 55f, 38f, 26f, 18f, 13.5f, 10.5f, 8f, 5.6f, 4f);
                 s.WasUsingNightMode = false;
                 s.NightSightAtNightOnly = false;
                 s.SpriteType = CameraSpriteManager.SpriteType.DefaultScope;
@@ -405,6 +412,7 @@ namespace Kare.Object195
                 WasOrbit.SetValue(cm, returnOrbit);
             }
             GiveBack();
+            ReleaseLock("commander view closed");
             commanderEnabled = faceWindow = false;
             deniedUntil = 0;
             headState?.Restore();

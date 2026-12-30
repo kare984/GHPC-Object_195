@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using GHPC;
 using GHPC.Vehicle;
 using GHPC.Weapons;
@@ -30,17 +29,19 @@ namespace Kare.Object195
         static readonly AccessTools.FieldRef<LiveRound,bool> failed=AccessTools.FieldRefAccess<LiveRound,bool>("_failedToDetonate");
         static readonly AccessTools.FieldRef<LiveRound,int> impact=AccessTools.FieldRefAccess<LiveRound,int>("_impactEffectCount");
         static readonly AccessTools.FieldRef<LiveRound,bool> otherFx=AccessTools.FieldRefAccess<LiveRound,bool>("_didNonTerrainImpactVfx");
-        static readonly MethodInfo story=AccessTools.Method(typeof(LiveRound),"AddEvent",new[]{typeof(string)});
+        static readonly System.Reflection.FieldInfo wireEnd=typeof(ATGMWire).GetField("endPoint",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
         internal readonly Tube[] tubes=new Tube[10];
         readonly RaycastHit[] obstacles=new RaycastHit[24];
         Vehicle owner;
         Transform frame;
+        internal Transform ReviewPort {get;private set;}
         Vector3 centre;
         VisualBinding skin;
         LaserWarning warning;
         bool fault;
         float lastReport=-10;
         internal int Intercepts {get;private set;}
+        internal bool DemonstrationInhibited {get;set;}
         internal Vector3 Centre=>frame.TransformPoint(centre);
         internal void Mount(Vehicle vehicle,ExteriorRig rig,CompositeView view,VisualBinding visual)
         {
@@ -59,8 +60,13 @@ namespace Kare.Object195
             }
             centre/=tubes.Length;
             mounted.Add(this);
+            DrozdReplay.Ensure();
         }
-        void OnDestroy(){mounted.Remove(this);}
+        void OnDestroy()
+        {
+            mounted.Remove(this);
+            if(ReviewPort)Destroy(ReviewPort.gameObject);
+        }
         internal int Count(int start)
         {
             int n=0;
@@ -114,7 +120,7 @@ namespace Kare.Object195
         }
         internal bool Observe(LiveRound round,float tick)
         {
-            if(fault || !owner || owner.Destroyed || owner.Neutralized || !frame || !isActiveAndEnabled ||
+            if(DemonstrationInhibited || fault || !owner || owner.Destroyed || owner.Neutralized || !frame || !isActiveAndEnabled ||
                 ReferenceEquals(round.Shooter,owner) || ReferenceEquals(round.ShotInfo.Shooter,owner))return false;
             var ammo=round.Info;
             float speed=round.Guided?ammo.MuzzleVelocity:round.CurrentSpeed;
@@ -146,14 +152,10 @@ namespace Kare.Object195
             Intercepts++;
             tube.inside.gameObject.SetActive(false);
             tube.outside.gameObject.SetActive(false);
+            var trace=new DrozdTrace(round.ShotInfo.Id,id,tube,stop,direction,ammo);
             try
             {
-                if(Settings.Effects)
-                {
-                    DrozdEffects.Launch(tube.outside,tube.port.position,tube.port.forward,ammo);
-                    DrozdEffects.Countermeasure(ammo,tube.port.position,tube.port.forward,stop);
-                    DrozdEffects.Burst(ammo,stop,direction);
-                }
+                if(Settings.Effects)DrozdSequence.Play(trace,null);
                 var player=PlayerInput.Instance;
                 if(player && player.CurrentPlayerUnit==owner && Time.time-lastReport>.6f)
                 {
@@ -162,16 +164,29 @@ namespace Kare.Object195
                 }
             }
             catch(Exception ex){MelonLogger.Warning("[Object-195] Drozd effects "+ex.Message);}
-            Finish(round,stop,owner);
+            Finish(round,trace,owner);
             return true;
         }
-        static void Finish(LiveRound round,Vector3 point,Vehicle vehicle)
+        void Finish(LiveRound round,DrozdTrace trace,Vehicle vehicle)
         {
-            round.transform.position=point;
+            round.transform.position=trace.Contact;
             failed(round)=true;
             impact(round)=1;
             otherFx(round)=true;
-            try{RecordInterception(round,point,vehicle);}
+            // The intercepted projectile is released before the wire's next
+            // FixedUpdate. Detach only a visual line still bound to that round.
+            try
+            {
+                if(round.Guided && round.Shooter && wireEnd!=null)
+                    foreach(var wire in round.Shooter.GetComponentsInChildren<ATGMWire>(true))
+                        if(wire && wire.startPoint && (Transform)wireEnd.GetValue(wire)==round.transform)
+                        {
+                            wire.SetEndPoint(wire.startPoint);
+                            wire.Reset();
+                        }
+            }
+            catch(Exception ex){MelonLogger.Warning("[Object-195] Drozd wire "+ex.Message);}
+            try{RecordInterception(round,trace,vehicle);}
             catch(Exception ex){MelonLogger.Warning("[Object-195] Drozd replay "+ex.Message);}
             try{round.Detonate();}
             finally{round.ForceDestroy();}
@@ -179,6 +194,7 @@ namespace Kare.Object195
         internal static void Install(HarmonyLib.Harmony h)
         {
             h.Patch(AccessTools.Method(typeof(LiveRound),"DoUpdate"),prefix:new HarmonyMethod(typeof(Drozd),nameof(BeforeRound)));
+            DrozdReplay.Install(h);
         }
         static bool BeforeRound(LiveRound __instance,float __0)
         {
@@ -197,15 +213,20 @@ namespace Kare.Object195
             }
             return true;
         }
-        internal static void RecordInterception(LiveRound round, Vector3 contact, Vehicle protectedVehicle)
+        void RecordInterception(LiveRound round, DrozdTrace trace, Vehicle protectedVehicle)
         {
+            var contact=trace.Contact;
             var shot = round.ShotInfo;
             if (shot == null)
                 return;
             shot.IsHit=true;
             shot.StopPosition=contact;
             shot.Story=round.Story;
-            story?.Invoke(round,new object[]{"Drozd-2 interception"});
+            if(shot.Story!=null)
+            {
+                if(shot.Story.ImpactTime<=0f)shot.Story.ImpactTime=SceneController.MissionTime;
+                shot.Story.TryAddStoryEvent(trace.Description);
+            }
             // An APS stops the round before penCheck creates a terminal frame. AAR needs
             // that frame and the protected unit for its hit/player filters and poses.
             // This is a non-damaging interception record, with no armor penetration.
@@ -215,7 +236,7 @@ namespace Kare.Object195
                 shot.AllShotFrames.Add(new NativeShotInfo.ShotSubHitInfo(shot.StartPosition, shot.StartPosition, round.transform.forward, null, null, null, false));
             // Use the native serializable frame directly, without NotifyStruck: APS
             // metadata must not generate an artificial physical hit/AI damage response.
-            shot.AllShotFrames.Add(new NativeShotInfo.ShotSubHitInfo(parent != null ? parent.InverseTransformPoint(contact) : contact, contact, round.transform.forward, parent, null, protectedVehicle, false));
+            shot.AllShotFrames.Add(new NativeShotInfo.ShotSubHitInfo(parent != null ? parent.InverseTransformPoint(contact) : contact, contact, trace.Incoming, parent, null, protectedVehicle, false));
             if (protectedVehicle != null)
             {
                 shot.RegisterUnitToStatusList(protectedVehicle, false);
@@ -226,10 +247,25 @@ namespace Kare.Object195
                 }
             }
 
-            shot.StopPosition = contact;
             shot.Distance = Vector3.Distance(shot.StartPosition, contact);
             shot.ForceUnitPoses();
             shot.TempUnitPoses = false;
+            // Use a genuine pose transform, separate from the articulated turret.
+            // Replaying the socket may never reparent or move a live launcher.
+            if(!ReviewPort)
+            {
+                ReviewPort=new GameObject("Drozd-2 review port").transform;
+                ReviewPort.SetParent(parent,false);
+            }
+            ReviewPort.SetPositionAndRotation(trace.Origin,trace.Rotation);
+            shot.MiscPoses.Add(new NativeShotInfo.PosRot(ReviewPort,ReviewPort.localPosition,ReviewPort.localRotation,parent));
+            var review=DrozdReplay.Ensure();
+            if(review && Settings.Effects)
+            {
+                var lane=RangeDefense.Current;
+                if(lane && lane.Running && lane.ActiveProtection && lane.Defender==protectedVehicle && lane.Attacker==round.Shooter)
+                    review.MarkDemonstration(shot.Id);
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ $refs+=Join-Path $managed 'UnityEngine.TextRenderingModule.dll'
 $refs+=@((Join-Path $game 'MelonLoader\net35\MelonLoader.dll'),(Join-Path $game 'MelonLoader\net35\0Harmony.dll'),(Join-Path $game 'MelonLoader\net35\Tomlet.dll'))
 foreach($ref in $refs){if(!(Test-Path -LiteralPath $ref)){throw "Reference missing: $ref"}}
 $args=@('/nologo','/nostdlib+','/target:library','/langversion:latest','/optimize+','/deterministic+','/nowarn:0649',('/out:"'+$output+'"'))
-foreach($file in 'deck195.bin','main195.bin','shell195.bin'){
+foreach($file in 'deck195.bin','main195.bin','shell195.bin','outfit.bin','armata.bin','finish195.bin'){
     $res=Get-Item -LiteralPath (Join-Path $dev "Resources/$file")
     $args+=('/resource:"'+$res.FullName+'",'+$res.Name)
 }
